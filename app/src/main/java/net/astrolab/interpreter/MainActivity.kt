@@ -16,6 +16,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.Orientation
@@ -105,6 +108,12 @@ class MainActivity : ComponentActivity() {
     private var cloud by mutableStateOf(true)
     private val photoWorker=Executors.newSingleThreadExecutor()
     private val photoOcr by lazy{PhotoOcr(applicationContext)}
+    private val photoAttachments by lazy{PhotoAttachments(applicationContext)}
+    private var stagedPhoto by mutableStateOf<java.io.File?>(null)
+    private var photoViewer by mutableStateOf<String?>(null)
+    private var photoVisionNotes=""
+    private var photoVisionRead=false
+    private fun visionAvailable(config:ApiConfig)=supportsDeepSeekBalance(config.endpoint)&&config.model in setOf("deepseek-flash","deepseek-v4-flash","deepseek-v4-flash-vision-exp")
     private var photoDialog by mutableStateOf(false)
     private var photoBusy by mutableStateOf(false)
     private var photoError by mutableStateOf("")
@@ -204,6 +213,7 @@ class MainActivity : ComponentActivity() {
         }
         java.io.File(cacheDir,"camera").listFiles()?.filter{it!=cameraFile&&System.currentTimeMillis()-it.lastModified()>3600000L}?.forEach{it.delete()}
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.auto(0xFFF5F5F7.toInt(),0xFF101113.toInt()),navigationBarStyle=SystemBarStyle.auto(0xFFFFFFFF.toInt(),0xFF1D1E21.toInt()))
+        photoAttachments.cleanStaging()
         engine = Engine(applicationContext)
         observeConnectivity()
         archive = Archive(this); settings = ApiSettings(this)
@@ -218,6 +228,7 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(),color=scheme.background){
                     BalanceMonitor()
                     if(photoDialog)PhotoPage()
+                    photoViewer?.let{key(it){PhotoViewer(it)}}
                     if(balanceDialog)BalanceDetails()
                     sentenceEdit?.let{request->key(request){SentenceEditDialog(request)}}
                     BackHandler(page !in listOf("text","live","notes","terms")){navigate(if(page=="detail")"notes" else previousPage)}
@@ -529,6 +540,7 @@ class MainActivity : ComponentActivity() {
     private fun openPhoto(){
         if(photoBusy)return
         photoSessionId=if(recording||page=="live")current?.time else null
+        stagedPhoto?.delete();stagedPhoto=null;photoVisionNotes="";photoVisionRead=false
         photoTime=System.currentTimeMillis()
         photoSource="";photoOriginal="";photoResult=null;photoBitmap=null;photoConfidence=0;photoError=""
         photoDialog=true
@@ -545,26 +557,53 @@ class MainActivity : ComponentActivity() {
     }
     private fun recognizePhoto(uri:android.net.Uri,file:java.io.File?){
         if(photoBusy){file?.delete();return}
-        val lang=photoLanguage
-        photoBusy=true;photoError="";photoSource="";photoOriginal="";photoResult=null;photoBitmap=null;photoTime=System.currentTimeMillis()
+        val lang=photoLanguage;val target=photoTarget;val config=api
+        val online=cloud&&networkConnected&&config.key.isNotBlank()&&visionAvailable(config)
+        val context=photoSessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
+        stagedPhoto?.delete();stagedPhoto=null
+        photoBusy=true;photoError="";photoSource="";photoOriginal="";photoResult=null;photoBitmap=null;photoConfidence=-1
+        photoVisionNotes="";photoVisionRead=false;photoTime=System.currentTimeMillis()
+        val time=photoTime
         photoWorker.execute{
-            val result=runCatching{photoOcr.recognize(uri,lang)}
+            val saved=runCatching{photoAttachments.stage(uri)}.getOrNull()
             file?.delete()
+            val localUri=saved?.let{android.net.Uri.fromFile(it)}
+            val image=localUri?.let{runCatching{photoOcr.decode(it,3000)}.getOrNull()}
+            val vision=if(online&&image!=null)runCatching{engine.readPhoto(config,image,target,context)}.getOrNull() else null
+            val ocr=if(vision==null&&localUri!=null)runCatching{photoOcr.recognize(localUri,lang)}.getOrNull() else null
             runOnUiThread{
-                photoBusy=false
-                result.onSuccess{r->
-                    photoBitmap=r.bitmap;photoSource=r.text;photoOriginal=r.text;photoConfidence=r.confidence
-                    if(r.text.isBlank())photoError="未识别到文字，请调整拍摄角度或光线。"
+                photoBusy=false;stagedPhoto=saved
+                if(saved==null){photoError="无法读取照片，请重试。";return@runOnUiThread}
+                photoBitmap=ocr?.bitmap?:image
+                if(ocr!=null&&image!=null&&image!==ocr.bitmap)image.recycle()
+                if(vision!=null){
+                    photoSource=vision.source;photoOriginal=vision.source;photoVisionNotes=vision.notes;photoVisionRead=true
+                    photoResult=photoSegment(vision.source,vision.translation,vision.language,target,time,confidence=-1).copy(visionNotes=vision.notes,visionRead=true)
+                    if(vision.source.isBlank())photoError="未识别到可翻译的文字。您仍可保存照片。"
+                }else if(ocr!=null){
+                    photoSource=ocr.text;photoOriginal=ocr.text;photoConfidence=ocr.confidence
+                    if(ocr.text.isBlank())photoError="未识别到文字。您仍可保存照片。"
                     else translatePhoto()
-                }.onFailure{photoError="无法识别照片中的文字，请重试。"}
+                }else photoError="无法识别照片中的文字。您仍可保存照片。"
             }
         }
+    }
+    private fun closePhoto(){
+        if(photoBusy)return
+        stagedPhoto?.delete();stagedPhoto=null;photoDialog=false;photoBitmap=null
+        summarizeFinishedPhotoSession(photoSessionId)
+    }
+    private fun summarizeFinishedPhotoSession(id:Long?){
+        if(id==null||recording||finishing||pending>0||!cloud||!networkConnected||api.key.isBlank())return
+        val session=sessionFor(id)?:return
+        if(needsSessionSummary(session))summarize(session)
     }
     private fun translatePhoto(){
         if(photoBusy||photoSource.isBlank())return
         val raw=photoSource.trim();val target=photoTarget;val time=photoTime
         val original=photoOriginal.ifBlank{raw}
         val confidence=photoConfidence
+        val visualNotes=photoVisionNotes;val visionRead=photoVisionRead
         val config=api;val online=cloud&&networkConnected&&config.key.isNotBlank()
         val glossary=terms
         val context=photoSessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
@@ -599,7 +638,7 @@ class MainActivity : ComponentActivity() {
                     fallback->"已使用离线译文。"
                     else->""
                 }
-                photoSegment(raw,translated,mixedCode(raw,engine.detectText(raw)),target,time,err,original,confidence) to found
+                photoSegment(raw,translated,mixedCode(raw,engine.detectText(raw)),target,time,err,original,confidence).copy(visionNotes=visualNotes,visionRead=visionRead) to found
             }
             runOnUiThread{
                 photoBusy=false
@@ -613,11 +652,17 @@ class MainActivity : ComponentActivity() {
     private fun savePhotoToSession(){
         if(photoBusy||finishing)return
         val raw=photoSource.trim()
-        if(raw.isBlank())return
-        val item=photoResult?.takeIf{it.corrected==raw&&it.target==photoTarget}
-            ?:photoSegment(raw,"",mixedCode(raw,engine.detectText(raw)),photoTarget,photoTime,"原文已保存，可稍后整理。",photoOriginal.ifBlank{raw},photoConfidence)
+        val staged=stagedPhoto
+        if(raw.isBlank()&&staged==null)return
         val chosen=photoSessionId?.let{sessionFor(it)}
         if(chosen!=null&&summaryBusy==chosen.time){photoError="会话正在生成纪要，请稍后加入。";return}
+        val attachment=if(staged!=null)runCatching{photoAttachments.commit(staged)}.getOrElse{
+            photoError="无法保存照片，请检查存储空间。";return
+        } else ""
+        stagedPhoto=null
+        val item=(photoResult?.takeIf{it.corrected==raw&&it.target==photoTarget}
+            ?:photoSegment(raw,"",mixedCode(raw,engine.detectText(raw)),photoTarget,photoTime,if(raw.isBlank())"未识别到文字" else "原文已保存，可稍后整理。",photoOriginal.ifBlank{raw},photoConfidence))
+            .copy(photoAttachment=attachment,visionNotes=photoVisionNotes,visionRead=photoVisionRead)
         if(chosen!=null){
             val pos=chosen.items.size
             val updated=chosen.copy(items=chosen.items+item,summary="")
@@ -638,18 +683,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         photoDialog=false;photoBitmap=null;message=if(chosen!=null)"已加入会话。" else "已保存至记录。"
+        summarizeFinishedPhotoSession(chosen?.time)
     }
     @Composable private fun PhotoPage(){
         val scheme=MaterialTheme.colorScheme
         var menu by remember{mutableStateOf(false)}
         var targetMenu by remember{mutableStateOf(false)}
-        Dialog(onDismissRequest={if(!photoBusy){photoDialog=false;photoBitmap=null}},
+        Dialog(onDismissRequest={closePhoto()},
             properties=DialogProperties(usePlatformDefaultWidth=false,dismissOnBackPress=!photoBusy,dismissOnClickOutside=false)){
             Surface(Modifier.fillMaxWidth().padding(horizontal=14.dp).heightIn(max=680.dp),shape=RoundedCornerShape(18.dp),color=scheme.background){
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text("拍照翻译",fontSize=23.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={photoDialog=false;photoBitmap=null},enabled=!photoBusy){NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(21.dp))}
+                        IconButton(onClick={closePhoto()},enabled=!photoBusy){NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(21.dp))}
                     }
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){
@@ -667,6 +713,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Text(if(cloud&&networkConnected&&api.key.isNotBlank())"网络模式" else "本地模式",fontSize=12.sp,color=scheme.onSurfaceVariant)
+                    if(cloud&&networkConnected&&api.key.isNotBlank()&&visionAvailable(api))
+                        Text("照片将发送至您配置的 API 进行识别。",fontSize=12.sp,color=scheme.onSurfaceVariant)
+                    if(recording)Text("会话正在录音",fontSize=12.sp,color=scheme.primary)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         Button(onClick={launchCamera()},enabled=!photoBusy,modifier=Modifier.weight(1f),shape=corner){Text("拍照")}
                         OutlinedButton(onClick={runCatching{pickPhoto.launch("image/*")}.onFailure{photoError="无法打开照片。"}},enabled=!photoBusy,modifier=Modifier.weight(1f),shape=corner){Text("选取照片")}
@@ -693,12 +742,18 @@ class MainActivity : ComponentActivity() {
                             if(r.error.isNotBlank())Text(r.error,fontSize=12.sp,color=scheme.onSurfaceVariant)
                             TextButton(onClick={copyText(r.translated)},enabled=r.translated.isNotBlank()){Text("复制")}
                         }}
-                        Button(onClick={savePhotoToSession()},enabled=!photoBusy&&!finishing&&photoSource.isNotBlank(),
+                    }
+                    if(photoVisionNotes.isNotBlank())Panel{
+                        Text("照片说明",fontSize=13.sp,color=scheme.onSurfaceVariant)
+                        SelectionContainer{Text(photoVisionNotes,fontSize=14.sp,lineHeight=21.sp)}
+                    }
+                    if(stagedPhoto!=null||photoSource.isNotBlank()){
+                        Button(onClick={savePhotoToSession()},enabled=!photoBusy&&!finishing,
                             modifier=Modifier.fillMaxWidth(),shape=corner){
-                            Text(if(photoSessionId!=null)"加入会话" else "保存记录")
+                            Text(if(photoSessionId!=null)"加入当前会话" else "保存记录")
                         }
-                        Text("仅保存文字，不保留照片。",fontSize=12.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
                     }else if(!photoBusy)Text("可拍摄标识、表格或文件中的文字。",fontSize=13.sp,color=scheme.onSurfaceVariant)
+                    Text("照片保存在此设备上。网络模式下，照片可能发送至您配置的 API 以供识别和整理。",fontSize=12.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
                 }
             }
         }
@@ -835,8 +890,14 @@ class MainActivity : ComponentActivity() {
                     fontSize=14.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant)
                 return@Column
             }
+            if(s.photoAttachment.isNotBlank())PhotoThumbnail(s.photoAttachment)
+            if(s.photoInput&&s.visionNotes.isNotBlank()){
+                var expanded by remember(s.visionNotes){mutableStateOf(false)}
+                Text(if(expanded)"收起照片说明" else "照片说明 ›",fontSize=12.sp,color=scheme.primary,modifier=Modifier.clickable{expanded=!expanded}.padding(vertical=3.dp))
+                if(expanded)SelectionContainer{Text(s.visionNotes,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant)}
+            }
             if(showRaw)SelectionContainer{Text(s.raw,fontSize=16.sp,lineHeight=24.sp,color=rawColor)}
-            else {
+            else if(s.corrected.isNotBlank()||s.raw.isNotBlank()){
                 val displayed=s.corrected.ifBlank{s.raw}
                 EditableCaption(displayed,s.sourceBeforeEdit,rawColor,16,24,true){range->
                     sentenceEdit=SentenceEdit(sessionId,index,true,displayed,range)
@@ -857,6 +918,57 @@ class MainActivity : ComponentActivity() {
             }
             if(corrected&&showRaw)Text("显示校正文本",fontSize=11.sp,color=scheme.onSurfaceVariant,modifier=Modifier.clickable{showRaw=false})
             else if(corrected)Text("原文",fontSize=11.sp,color=scheme.onSurfaceVariant,modifier=Modifier.clickable{showRaw=true})
+        }
+    }
+    @Composable private fun PhotoThumbnail(name:String){
+        val scheme=MaterialTheme.colorScheme
+        var bitmap by remember(name){mutableStateOf<android.graphics.Bitmap?>(null)}
+        var failed by remember(name){mutableStateOf(false)}
+        LaunchedEffect(name){
+            bitmap=withContext(Dispatchers.IO){runCatching{
+                photoOcr.decode(android.net.Uri.fromFile(photoAttachments.file(name)?:error("Missing photo")),360)
+            }.getOrNull()}
+            failed=bitmap==null
+        }
+        Surface(Modifier.fillMaxWidth().clickable(enabled=!failed){photoViewer=name},shape=RoundedCornerShape(10.dp),color=scheme.surfaceVariant){
+            Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                bitmap?.let{Image(it.asImageBitmap(),"会话照片",Modifier.size(84.dp,64.dp).clip(RoundedCornerShape(6.dp)),contentScale=ContentScale.Crop)}
+                    ?:NavGlyph("camera",scheme.onSurfaceVariant,Modifier.size(32.dp))
+                Text(if(failed)"照片不可用" else "查看照片",fontSize=14.sp,modifier=Modifier.weight(1f))
+                if(!failed)Text("›",fontSize=22.sp,color=scheme.onSurfaceVariant)
+            }
+        }
+    }
+    @Composable private fun PhotoViewer(name:String){
+        var image by remember(name){mutableStateOf<android.graphics.Bitmap?>(null)}
+        var failed by remember(name){mutableStateOf(false)}
+        var scale by remember(name){mutableFloatStateOf(1f)}
+        var pan by remember(name){mutableStateOf(Offset.Zero)}
+        val transform=rememberTransformableState{zoom,offset,_->
+            scale=(scale*zoom).coerceIn(1f,6f);pan=if(scale==1f)Offset.Zero else pan+offset
+        }
+        LaunchedEffect(name){
+            image=withContext(Dispatchers.IO){runCatching{
+                photoOcr.decode(android.net.Uri.fromFile(photoAttachments.file(name)?:error("Missing photo")),4096)
+            }.getOrNull()}
+            failed=image==null
+        }
+        Dialog(onDismissRequest={photoViewer=null},properties=DialogProperties(usePlatformDefaultWidth=false)){
+            Surface(Modifier.fillMaxSize(),color=Color.Black){
+                Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text("照片",fontSize=18.sp,color=Color.White,modifier=Modifier.weight(1f))
+                        TextButton(onClick={photoViewer=null}){Text("完成",color=Color.White)}
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(0.dp)).transformable(transform)
+                        .pointerInput(name){detectTapGestures(onDoubleTap={scale=if(scale>1f)1f else 2.5f;pan=Offset.Zero})},contentAlignment=Alignment.Center){
+                        image?.let{Image(it.asImageBitmap(),"会话照片",Modifier.fillMaxSize().graphicsLayer{
+                            scaleX=scale;scaleY=scale;translationX=pan.x.coerceIn(-size.width*(scale-1)/2,size.width*(scale-1)/2);translationY=pan.y.coerceIn(-size.height*(scale-1)/2,size.height*(scale-1)/2)
+                        },contentScale=ContentScale.Fit)}
+                        if(image==null){if(failed)Text("无法读取照片。",color=Color.White) else CircularProgressIndicator(color=Color.White)}
+                    }
+                }
+            }
         }
     }
     @Composable private fun PartialCaption(value:String){
@@ -1339,7 +1451,7 @@ class MainActivity : ComponentActivity() {
         CaptureService.stopRequested=null; stopService(android.content.Intent(this,CaptureService::class.java))
         val s=current?.takeIf{it.time==id}?:return
         saveCurrent()
-        if(needsSessionSummary(s)&&online&&config.key.isNotBlank()&&engine.hasInternetConnection()) summarize(s,config)
+        if(needsSessionSummary(s)&&online&&config.key.isNotBlank()&&engine.hasInternetConnection()&&!(photoDialog&&photoSessionId==id)) summarize(s,config)
     }
     private fun summarize(s:Session,config:ApiConfig=api) {
         if(summaryBusy!=null)return
@@ -1352,10 +1464,21 @@ class MainActivity : ComponentActivity() {
         summaryErrors=summaryErrors-s.time
         summaryBusy=s.time
         network.execute {
-            val result=runCatching{engine.summarize(config,s.items)}
+            val result=runCatching{
+                val evidence=s.items.map{item->
+                    if(!item.photoInput||item.visionRead||item.photoAttachment.isBlank()||!visionAvailable(config))item
+                    else runCatching{
+                        val file=photoAttachments.file(item.photoAttachment)?:error("Missing photo")
+                        val bitmap=photoOcr.decode(android.net.Uri.fromFile(file),3000)
+                        val read=try{engine.readPhoto(config,bitmap,"zh",s.items.filter{it.startTime<=item.startTime}.takeLast(8))}finally{bitmap.recycle()}
+                        item.copy(visionNotes=read.notes+"\n照片读取原文："+read.source+"\n照片译文："+read.translation,visionRead=true)
+                    }.getOrElse{item}
+                }
+                engine.summarize(config,evidence) to evidence
+            }
             runOnUiThread {
                 networkConnected=engine.hasInternetConnection()
-                result.onSuccess{v->sessionFor(s.time)?.takeIf{it.items==s.items}?.let{latest->val updated=latest.copy(summary=v);persist(updated);if(current?.time==s.time)current=updated}}
+                result.onSuccess{(v,evidence)->sessionFor(s.time)?.takeIf{it.items==s.items}?.let{latest->val updated=latest.copy(summary=v,items=evidence);persist(updated);if(current?.time==s.time)current=updated}}
                     .onFailure{summaryErrors=summaryErrors+(s.time to (summaryBlocker()?:"纪要生成失败，记录已保存，可重试"))}
                 summaryBusy=null
             }
@@ -1364,8 +1487,10 @@ class MainActivity : ComponentActivity() {
     private fun canDeleteSession(id:Long)=current?.takeIf{recording||finishing||pending>0}?.time!=id&&summaryBusy!=id
     private fun deleteSession(id:Long){
         if(!canDeleteSession(id))return
+        val removed=attachmentIds(sessions.filter{it.time==id})
         sessions=sessions.filterNot{it.time==id}
         archive.saveSessions(sessions)
+        photoAttachments.removeUnused(removed,attachmentIds(sessions))
         if(current?.time==id)current=null
         if(quickOnlySession==id)quickOnlySession=null
         summaryErrors=summaryErrors-id
@@ -1716,15 +1841,15 @@ class MainActivity : ComponentActivity() {
                     Text(modelStatus,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=16.dp,vertical=12.dp))
                 }
             }
-            SettingsSection("隐私",footer="联网翻译会向您配置的服务发送文字及相关上下文。生成纪要时，将发送所选会话的文字记录。纯本地模式下，会话内容仅在此设备上处理。"){
+            SettingsSection("隐私",footer="联网翻译会向您配置的服务发送文字及相关上下文。拍照翻译及生成纪要时，也可能发送相关照片。纯本地模式下，会话内容仅在此设备上处理。"){
                 SettingsRow("会话记录",value="本机存储")
                 SettingsDivider()
                 SettingsRow("录音",value="不保存")
                 SettingsDivider()
-                SettingsRow("照片原件",value="不存入会话")
+                SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.15")
+                SettingsRow("版本",value="0.6.16")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,

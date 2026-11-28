@@ -299,7 +299,7 @@ internal fun soundEventTarget(items:List<Segment>,at:Long):String =
 
 /** Keep meaningful text, including uncertain fragments, in actual capture order. */
 internal fun summarySpeech(items:List<Segment>):List<Segment> =
-    items.filter{it.soundEvent.isBlank()&&(it.raw.isNotBlank()||it.corrected.isNotBlank()||it.translated.isNotBlank())}
+    items.filter{it.soundEvent.isBlank()&&(it.raw.isNotBlank()||it.corrected.isNotBlank()||it.translated.isNotBlank()||it.photoAttachment.isNotBlank()||it.visionNotes.isNotBlank())}
         .sortedBy{it.startTime}
 
 internal fun summaryChunks(items:List<Segment>,maxChars:Int=18000,maxEntries:Int=120):List<List<Segment>> {
@@ -308,7 +308,7 @@ internal fun summaryChunks(items:List<Segment>,maxChars:Int=18000,maxEntries:Int
     var chunk=mutableListOf<Segment>()
     var size=0
     for(item in summarySpeech(items)){
-        val n=item.raw.length+item.corrected.length+item.translated.length+item.error.length+180
+        val n=item.raw.length+item.corrected.length+item.translated.length+item.error.length+item.visionNotes.length+240
         if(chunk.isNotEmpty()&&(size+n>maxChars||chunk.size>=maxEntries)){
             out.add(chunk);chunk=mutableListOf();size=0
         }
@@ -321,7 +321,7 @@ internal fun summaryChunks(items:List<Segment>,maxChars:Int=18000,maxEntries:Int
 /** Readiness is derived from saved transcript, not from a transient request or error. */
 internal fun needsSessionSummary(session:Session):Boolean =
     session.summary.isBlank()&&summarySpeech(session.items).any{
-        it.raw.isNotBlank()||(it.corrected.isNotBlank()&&it.corrected!="识别未完成")||it.translated.isNotBlank()
+        it.raw.isNotBlank()||(it.corrected.isNotBlank()&&it.corrected!="识别未完成")||it.translated.isNotBlank()||it.photoAttachment.isNotBlank()
     }
 internal fun summaryAvailability(cloud:Boolean,hasKey:Boolean,connected:Boolean):String? = when{
     !cloud->"纯本地模式 · 联网后可整理"
@@ -381,3 +381,7 @@ internal fun photoTranslationChunks(raw:String,maxChars:Int=420):List<String>{
 internal fun photoSegment(raw:String,translated:String,language:String,target:String,time:Long,error:String="",original:String=raw,confidence:Int=-1):Segment=
     Segment(original,corrected=raw,translated=translated,language=language,target=target,time=time,startTime=time,error=error,
         manualRevision=if(original==raw)0 else 1,sourceBeforeEdit=original.takeIf{it!=raw},photoInput=true,photoConfidence=confidence)
+
+internal data class VisionReading(val source:String,val translation:String,val notes:String,val language:String)
+internal fun validPhotoAttachment(name:String)=name.length==36&&name.endsWith(".img")&&name.take(32).all{it in "0123456789abcdef"}
+internal fun attachmentIds(sessions:List<Session>)=sessions.flatMap{it.items}.map{it.photoAttachment}.filter(::validPhotoAttachment).toSet()

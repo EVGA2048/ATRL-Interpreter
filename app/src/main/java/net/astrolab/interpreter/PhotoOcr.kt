@@ -23,14 +23,14 @@ internal class PhotoOcr(private val context:Context){
             }
         }
     }
-    private fun decode(uri:Uri):Bitmap {
+    fun decode(uri:Uri,maxSize:Int=2600):Bitmap {
         val resolver=context.contentResolver
         val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
         resolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
         require(options.outWidth>0&&options.outHeight>0){"无法读取照片"}
         val scale=BitmapFactory.Options().apply{
             inSampleSize=1
-            while(maxOf(options.outWidth,options.outHeight)/inSampleSize>2600)inSampleSize*=2
+            while(maxOf(options.outWidth,options.outHeight)/inSampleSize>maxSize)inSampleSize*=2
             inPreferredConfig=Bitmap.Config.ARGB_8888
         }
         val image=resolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,scale)}?:error("无法读取照片")

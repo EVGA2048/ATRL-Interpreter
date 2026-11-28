@@ -1,5 +1,12 @@
 # Development log
 
+## 0.6.16
+
+- Keep original photos in app-private attachments, with thumbnail and zoom viewer; remove unreferenced photos on session deletion.
+- Use DeepSeek Flash image input for online photo reading; fall back to local OCR. Preserve evidence notes, original text, translation and source time.
+- Read offline photo attachments when generating a cloud summary; reuse successful visual readings and distinguish document terms from confirmed spoken outcomes.
+- Disclose image transmission in network mode. Device camera/microphone concurrency and live vision API responses are not yet verified.
+
 ## 0.6.15
 
 - Capture or select an image, run local OCR for Chinese, English and Russian, and translate with local or cloud services.

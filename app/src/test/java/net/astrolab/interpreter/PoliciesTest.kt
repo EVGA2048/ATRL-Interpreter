@@ -261,4 +261,15 @@ class PoliciesTest {
         assertEquals(listOf("abc\ndef","ghi"),photoTranslationChunks("abc\ndef\nghi",7))
         assertEquals(listOf("1234","5678","9"),photoTranslationChunks("123456789",4))
     }
+    @Test fun photoAttachmentsRemainEligibleEvenWithoutOcr(){
+        val name="0123456789abcdef0123456789abcdef.img"
+        assertTrue(validPhotoAttachment(name))
+        assertFalse(validPhotoAttachment("../"+name))
+        assertFalse(validPhotoAttachment("other.img"))
+        val item=photoSegment("","","","zh",1L).copy(photoAttachment=name)
+        val session=Session("照片",listOf(item))
+        assertTrue(needsSessionSummary(session))
+        assertEquals(listOf(item),summarySpeech(session.items))
+        assertEquals(setOf(name),attachmentIds(listOf(session)))
+    }
 }
