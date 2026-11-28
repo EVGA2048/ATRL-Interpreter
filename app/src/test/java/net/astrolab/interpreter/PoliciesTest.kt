@@ -281,4 +281,12 @@ class PoliciesTest {
         assertFalse(sameFrame(intArrayOf(40,50,60,70),intArrayOf(80,10,120,5)))
         assertFalse(sameFrame(intArrayOf(1),intArrayOf(1,2)))
     }
+    @Test fun zoomPresetsFollowDeviceLimits(){
+        assertEquals(listOf(.6f,1f,2f,3f,5f),cameraZoomPresets(.6f,10f))
+        assertEquals(listOf(1f),cameraZoomPresets(1f,1f))
+        assertEquals(listOf(1f,2f),cameraZoomPresets(1f,2f))
+        assertTrue(cameraZoomPresets(1.5f,2.7f).all{it in 1.5f..2.7f})
+        assertEquals("0.6×",cameraZoomLabel(.6f))
+        assertEquals("3×",cameraZoomLabel(3f))
+    }
 }

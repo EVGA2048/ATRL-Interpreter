@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.18
+
+- Add device-aware zoom presets, pinch zoom, and rear-camera selection for cameras exposed through CameraX. Logical camera lens handoff remains controlled by the device.
+- Tap to focus and meter with a transient cobalt focus bracket; indicate unsuccessful focus in amber. Invalidate translation overlays when changing zoom or lens.
+- Validate zoom bounds in JVM tests. Physical lens access, touch focus and zoom responsiveness need device testing.
+
 ## 0.6.17
 
 - Replace external camera with an in-app CameraX preview. Detect text-line regions locally, apply blurred background patches and translated text, invalidate stale patches after camera motion. Refine cached translations using the configured API without continuously uploading camera frames.
