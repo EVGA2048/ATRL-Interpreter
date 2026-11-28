@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 35
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 25
-        versionName = "0.6.16"
+        versionCode = 26
+        versionName = "0.6.17"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -26,6 +26,9 @@ dependencies {
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.rmtheis:tess-two:9.0.0")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3")

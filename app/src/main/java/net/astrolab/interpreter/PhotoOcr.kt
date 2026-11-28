@@ -50,6 +50,40 @@ internal class PhotoOcr(private val context:Context){
         if(matrix.isIdentity)return image
         return Bitmap.createBitmap(image,0,0,image.width,image.height,matrix,true).also{if(it!==image)image.recycle()}
     }
+    private var regionApi:TessBaseAPI?=null
+    private var regionLanguages=""
+    @Synchronized fun releaseRegions(){regionApi?.end();regionApi=null;regionLanguages=""}
+    @Synchronized fun regions(image:Bitmap,language:String):List<PhotoTextRegion>{
+        val langs=when(language){"zh"->listOf("chi_sim","eng");"ru"->listOf("rus","eng");"en"->listOf("eng");else->listOf("rus","eng","chi_sim")}
+        val key=langs.joinToString("+")
+        if(regionApi==null||regionLanguages!=key){
+            releaseRegions()
+            prepare(langs)
+            val api=TessBaseAPI()
+            try{check(api.init(root.absolutePath,key,TessBaseAPI.OEM_TESSERACT_ONLY))}catch(e:Throwable){api.end();throw e}
+            regionApi=api;regionLanguages=key
+        }
+        val api=regionApi!!
+        api.pageSegMode=TessBaseAPI.PageSegMode.PSM_AUTO
+        api.setImage(image)
+        try{
+            api.utF8Text
+            val iterator=api.resultIterator?:return emptyList()
+            val level=TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+            try{
+                val results=mutableListOf<PhotoTextRegion>()
+                iterator.begin()
+                do{
+                    val text=iterator.getUTF8Text(level)?.trim().orEmpty()
+                    val box=iterator.getBoundingRect(level)
+                    if(box!=null&&box.width()>3&&box.height()>3&&text.any{it.isLetterOrDigit()}){
+                        results.add(PhotoTextRegion(android.graphics.Rect(box),text,iterator.confidence(level)))
+                    }
+                }while(results.size<120&&iterator.next(level))
+                return results
+            }finally{iterator.delete()}
+        }finally{api.clear()}
+    }
     @Synchronized fun recognize(uri:Uri,language:String):PhotoRecognition{
         val langs=when(language){"zh"->listOf("chi_sim","eng");"ru"->listOf("rus","eng");"en"->listOf("eng");else->listOf("rus","eng","chi_sim")}
         prepare(langs)

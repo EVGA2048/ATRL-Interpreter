@@ -109,31 +109,47 @@ class MainActivity : ComponentActivity() {
     private val photoWorker=Executors.newSingleThreadExecutor()
     private val photoOcr by lazy{PhotoOcr(applicationContext)}
     private val photoAttachments by lazy{PhotoAttachments(applicationContext)}
-    private var stagedPhoto by mutableStateOf<java.io.File?>(null)
+    private val regionTranslator by lazy{RegionTranslator(photoOcr,engine)}
     private var photoViewer by mutableStateOf<String?>(null)
-    private var photoVisionNotes=""
-    private var photoVisionRead=false
     private fun visionAvailable(config:ApiConfig)=supportsDeepSeekBalance(config.endpoint)&&config.model in setOf("deepseek-flash","deepseek-v4-flash","deepseek-v4-flash-vision-exp")
     private var photoDialog by mutableStateOf(false)
     private var photoBusy by mutableStateOf(false)
     private var photoError by mutableStateOf("")
-    private var photoSource by mutableStateOf("")
-    private var photoOriginal=""
-    private var photoResult by mutableStateOf<Segment?>(null)
     private var photoBitmap by mutableStateOf<android.graphics.Bitmap?>(null)
-    private var photoConfidence by mutableIntStateOf(0)
+    private var photoTranslatedBitmap by mutableStateOf<android.graphics.Bitmap?>(null)
+    private var photoShowTranslation by mutableStateOf(true)
+    private var photoSaved by mutableStateOf(false)
     private var photoLanguage by mutableStateOf("auto")
     private var photoTarget by mutableStateOf("zh")
     private var photoSessionId:Long?=null
-    private var photoTime=0L
-    private var cameraFile:java.io.File?=null
-    private val takePhoto=registerForActivityResult(ActivityResultContracts.TakePicture()){ok->
-        val file=cameraFile;cameraFile=null
-        if(ok&&file!=null&&file.length()>0L)recognizePhoto(androidx.core.content.FileProvider.getUriForFile(this,"net.astrolab.interpreter.photos",file),file)
-        else{file?.delete();photoDialog=true}
+    private var cameraGranted by mutableStateOf(false)
+    private var galleryMessage by mutableStateOf("")
+    private var galleryBusy by mutableStateOf(false)
+    private var galleryRevision by mutableIntStateOf(0)
+    private var requestedGalleryRead=false
+    private val galleryReadPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){
+        galleryRevision++;openGalleryPicker()
+    }
+    private var pendingGallery:android.graphics.Bitmap?=null
+    private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
+        cameraGranted=ok
+        if(!ok)photoError="请允许相机访问。"
+    }
+    private val storagePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
+        val image=pendingGallery;pendingGallery=null
+        if(ok&&image!=null)saveGallery(image) else galleryMessage="未获得相册访问权限。"
     }
     private val pickPhoto=registerForActivityResult(ActivityResultContracts.GetContent()){uri->
-        if(uri!=null)recognizePhoto(uri,null)
+        if(uri!=null&&!photoBusy){
+            photoBusy=true;photoError=""
+            photoWorker.execute{
+                val result=runCatching{photoOcr.decode(uri,3000)}
+                runOnUiThread{
+                    photoBusy=false
+                    result.onSuccess{capturePhoto(it)}.onFailure{photoError="无法读取照片。"}
+                }
+            }
+        }
     }
 
     private var balance by mutableStateOf<AccountBalance?>(null)
@@ -202,16 +218,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        savedInstanceState?.getString("cameraFile")?.let{path->
-            val f=java.io.File(path)
-            if(f.parentFile==java.io.File(cacheDir,"camera")&&f.isFile){
-                cameraFile=f;photoDialog=true
-                photoSessionId=savedInstanceState.getLong("photoSessionId",0L).takeIf{it!=0L}
-                photoLanguage=savedInstanceState.getString("photoLanguage","auto")
-                photoTarget=savedInstanceState.getString("photoTarget","zh")
-            }
-        }
-        java.io.File(cacheDir,"camera").listFiles()?.filter{it!=cameraFile&&System.currentTimeMillis()-it.lastModified()>3600000L}?.forEach{it.delete()}
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.auto(0xFFF5F5F7.toInt(),0xFF101113.toInt()),navigationBarStyle=SystemBarStyle.auto(0xFFFFFFFF.toInt(),0xFF1D1E21.toInt()))
         photoAttachments.cleanStaging()
         engine = Engine(applicationContext)
@@ -313,6 +319,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onResume(){
+        galleryRevision++
+
         super.onResume()
         if(::engine.isInitialized)networkConnected=engine.hasInternetConnection()
     }
@@ -537,132 +545,90 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun resetPhoto(){
+        photoBitmap=null;photoTranslatedBitmap=null;photoShowTranslation=true
+        photoSaved=false;photoError="";galleryMessage=""
+    }
     private fun openPhoto(){
         if(photoBusy)return
-        photoSessionId=if(recording||page=="live")current?.time else null
-        stagedPhoto?.delete();stagedPhoto=null;photoVisionNotes="";photoVisionRead=false
-        photoTime=System.currentTimeMillis()
-        photoSource="";photoOriginal="";photoResult=null;photoBitmap=null;photoConfidence=0;photoError=""
-        photoDialog=true
-    }
-    private fun launchCamera(){
-        if(photoBusy)return
-        val dir=java.io.File(cacheDir,"camera").apply{mkdirs()}
-        runCatching{
-            cameraFile?.delete()
-            val file=java.io.File.createTempFile("interpreter-",".jpg",dir)
-            cameraFile=file
-            takePhoto.launch(androidx.core.content.FileProvider.getUriForFile(this,"net.astrolab.interpreter.photos",file))
-        }.onFailure{cameraFile?.delete();cameraFile=null;photoError="无法打开相机。"}
-    }
-    private fun recognizePhoto(uri:android.net.Uri,file:java.io.File?){
-        if(photoBusy){file?.delete();return}
-        val lang=photoLanguage;val target=photoTarget;val config=api
-        val online=cloud&&networkConnected&&config.key.isNotBlank()&&visionAvailable(config)
-        val context=photoSessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
-        stagedPhoto?.delete();stagedPhoto=null
-        photoBusy=true;photoError="";photoSource="";photoOriginal="";photoResult=null;photoBitmap=null;photoConfidence=-1
-        photoVisionNotes="";photoVisionRead=false;photoTime=System.currentTimeMillis()
-        val time=photoTime
-        photoWorker.execute{
-            val saved=runCatching{photoAttachments.stage(uri)}.getOrNull()
-            file?.delete()
-            val localUri=saved?.let{android.net.Uri.fromFile(it)}
-            val image=localUri?.let{runCatching{photoOcr.decode(it,3000)}.getOrNull()}
-            val vision=if(online&&image!=null)runCatching{engine.readPhoto(config,image,target,context)}.getOrNull() else null
-            val ocr=if(vision==null&&localUri!=null)runCatching{photoOcr.recognize(localUri,lang)}.getOrNull() else null
-            runOnUiThread{
-                photoBusy=false;stagedPhoto=saved
-                if(saved==null){photoError="无法读取照片，请重试。";return@runOnUiThread}
-                photoBitmap=ocr?.bitmap?:image
-                if(ocr!=null&&image!=null&&image!==ocr.bitmap)image.recycle()
-                if(vision!=null){
-                    photoSource=vision.source;photoOriginal=vision.source;photoVisionNotes=vision.notes;photoVisionRead=true
-                    photoResult=photoSegment(vision.source,vision.translation,vision.language,target,time,confidence=-1).copy(visionNotes=vision.notes,visionRead=true)
-                    if(vision.source.isBlank())photoError="未识别到可翻译的文字。您仍可保存照片。"
-                }else if(ocr!=null){
-                    photoSource=ocr.text;photoOriginal=ocr.text;photoConfidence=ocr.confidence
-                    if(ocr.text.isBlank())photoError="未识别到文字。您仍可保存照片。"
-                    else translatePhoto()
-                }else photoError="无法识别照片中的文字。您仍可保存照片。"
-            }
-        }
+        photoSessionId=if(recording)current?.time else null
+        resetPhoto();photoDialog=true
+        cameraGranted=androidx.core.content.ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED
+        if(!cameraGranted)cameraPermission.launch(Manifest.permission.CAMERA)
     }
     private fun closePhoto(){
         if(photoBusy)return
-        stagedPhoto?.delete();stagedPhoto=null;photoDialog=false;photoBitmap=null
-        summarizeFinishedPhotoSession(photoSessionId)
+        photoDialog=false;resetPhoto()
+        val id=photoSessionId;photoSessionId=null
+        summarizeFinishedPhotoSession(id)
+        photoWorker.execute{regionTranslator.close()}
     }
     private fun summarizeFinishedPhotoSession(id:Long?){
         if(id==null||recording||finishing||pending>0||!cloud||!networkConnected||api.key.isBlank())return
         val session=sessionFor(id)?:return
         if(needsSessionSummary(session))summarize(session)
     }
-    private fun translatePhoto(){
-        if(photoBusy||photoSource.isBlank())return
-        val raw=photoSource.trim();val target=photoTarget;val time=photoTime
-        val original=photoOriginal.ifBlank{raw}
-        val confidence=photoConfidence
-        val visualNotes=photoVisionNotes;val visionRead=photoVisionRead
+    private fun capturePhoto(frame:android.graphics.Bitmap){
+        if(photoBusy||photoBitmap!=null){frame.recycle();return}
+        // Associate at shutter time, not when the asynchronous translator finishes.
+        val sessionId=if(recording)current?.time else null
+        photoSessionId=sessionId
+        val time=System.currentTimeMillis()
         val config=api;val online=cloud&&networkConnected&&config.key.isNotBlank()
-        val glossary=terms
-        val context=photoSessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
-        photoBusy=true;photoError="";photoResult=null
+        val target=photoTarget;val language=photoLanguage
+        val context=sessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
+        photoBitmap=frame;photoTranslatedBitmap=null;photoShowTranslation=true;photoBusy=true;photoError="";photoSaved=false
         photoWorker.execute{
+            var originalId="";var overlayId=""
             val result=runCatching{
-                val parts=photoTranslationChunks(raw)
-                val found=mutableListOf<Term>()
-                var missed=0;var fallback=false
-                val translated=parts.map{part->
-                    val lang=mixedCode(part,engine.detectText(part)).ifBlank{target}
-                    if(lang==target)part else{
-                        val a=if(online&&engine.hasInternetConnection())runCatching{
-                            engine.analyze(config,part,context,glossary,target,false,lang)
-                        }.getOrNull() else null
-                        if(a!=null){found.addAll(a.terms);a.translated}
-                        else{
-                            if(online)fallback=true
-                            // Use individual lines locally if a multilingual block exceeds the run limit.
-                            val local=runCatching{engine.offline(part,lang,target)}.getOrNull()
-                            if(!local.isNullOrBlank())local
-                            else part.lines().joinToString("\n"){line->
-                                val code=mixedCode(line,engine.detectText(line)).ifBlank{target}
-                                val value=runCatching{engine.offline(line,code,target)}.getOrNull()
-                                if(value.isNullOrBlank()){missed++; "[未译] "+line}else value
-                            }
-                        }
-                    }
-                }.joinToString("\n")
-                val err=when{
-                    missed>0->"部分文字尚未翻译，原文已保留。"
-                    fallback->"已使用离线译文。"
-                    else->""
-                }
-                photoSegment(raw,translated,mixedCode(raw,engine.detectText(raw)),target,time,err,original,confidence).copy(visionNotes=visualNotes,visionRead=visionRead) to found
+                // The original is saved even if OCR or translation fails.
+                originalId=photoAttachments.saveBitmap(frame)
+                val placeholder=photoSegment("","","",target,time,"正在识别…").copy(photoAttachment=originalId)
+                val saved=java.util.concurrent.FutureTask { appendCapturedPhoto(placeholder,sessionId);photoSaved=true }
+                runOnUiThread(saved);saved.get()
+                val regions=runCatching{regionTranslator.analyze(frame,language,target,config,online,true)}.getOrNull()
+                val translated=regions?.let{compositePhoto(frame,it.overlay).also{_->it.overlay.recycle()}}
+                if(translated!=null&&regions.translatedCount>0)overlayId=photoAttachments.saveBitmap(translated)
+                val raw=regions?.source.orEmpty()
+                val overlayTranslation=regions?.translation.orEmpty()
+                val visual=if(online&&visionAvailable(config))runCatching{engine.readPhoto(config,frame,target,context)}.getOrNull() else null
+                val source=visual?.source?.ifBlank{raw}?:raw
+                val translation=visual?.translation?.ifBlank{overlayTranslation}?:overlayTranslation
+                val segment=photoSegment(source,translation,visual?.language?.ifBlank{mixedCode(source,engine.detectText(source))}
+                    ?:mixedCode(source,engine.detectText(source)),target,time,
+                    if(source.isBlank())"未识别到文字" else if(overlayId.isBlank()&&translation.isBlank())"暂无译文" else "",
+                    confidence=regions?.confidence?:-1).copy(photoAttachment=originalId,translatedPhotoAttachment=overlayId,
+                        visionRead=visual!=null,visionNotes=visual?.notes.orEmpty())
+                Triple(segment,translated?.takeIf{overlayId.isNotBlank()},sessionId)
             }
             runOnUiThread{
                 photoBusy=false
-                result.onSuccess{(segment,found)->
-                    photoResult=segment
-                    if(online&&cloud&&api==config)mergeTerms(found)
-                }.onFailure{photoError="无法完成翻译，仍可保存识别文字。"}
+                result.onSuccess{(item,rendered,id)->
+                    photoTranslatedBitmap=rendered
+                    if(rendered==null)photoShowTranslation=false
+                    val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==item.photoAttachment}}
+                    if(session!=null){
+                        val updated=session.copy(items=session.items.map{entry->if(entry.photoAttachment==item.photoAttachment)item else entry},summary="")
+                        persist(updated);if(current?.time==updated.time)current=updated
+                    }else photoAttachments.removeUnused(setOf(item.photoAttachment,item.translatedPhotoAttachment),attachmentIds(sessions))
+                    photoSaved=session!=null
+                    if(item.translatedPhotoAttachment.isBlank())photoError="暂无覆盖译文"
+                }.onFailure{
+                    photoAttachments.removeUnused(setOf(originalId,overlayId),attachmentIds(sessions))
+                    if(originalId.isNotBlank()){
+                        val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==originalId}}
+                        session?.let{saved->
+                            val updated=saved.copy(items=saved.items.map{entry->if(entry.photoAttachment==originalId)entry.copy(error="暂无译文") else entry},summary="")
+                            persist(updated);if(current?.time==updated.time)current=updated
+                        }
+                    }
+                    photoError=if(photoSaved)"暂无覆盖译文" else "无法保存照片。"
+                }
             }
         }
     }
-    private fun savePhotoToSession(){
-        if(photoBusy||finishing)return
-        val raw=photoSource.trim()
-        val staged=stagedPhoto
-        if(raw.isBlank()&&staged==null)return
-        val chosen=photoSessionId?.let{sessionFor(it)}
-        if(chosen!=null&&summaryBusy==chosen.time){photoError="会话正在生成纪要，请稍后加入。";return}
-        val attachment=if(staged!=null)runCatching{photoAttachments.commit(staged)}.getOrElse{
-            photoError="无法保存照片，请检查存储空间。";return
-        } else ""
-        stagedPhoto=null
-        val item=(photoResult?.takeIf{it.corrected==raw&&it.target==photoTarget}
-            ?:photoSegment(raw,"",mixedCode(raw,engine.detectText(raw)),photoTarget,photoTime,if(raw.isBlank())"未识别到文字" else "原文已保存，可稍后整理。",photoOriginal.ifBlank{raw},photoConfidence))
-            .copy(photoAttachment=attachment,visionNotes=photoVisionNotes,visionRead=photoVisionRead)
+    private fun appendCapturedPhoto(item:Segment,sessionId:Long?){
+        val chosen=sessionId?.let{sessionFor(it)}
         if(chosen!=null){
             val pos=chosen.items.size
             val updated=chosen.copy(items=chosen.items+item,summary="")
@@ -675,86 +641,125 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }else{
-            val now=maxOf(System.currentTimeMillis(),(sessions.maxOfOrNull{it.time}?:0L)+1L)
-            val session=Session("照片翻译",listOf(item),time=now)
-            persist(session)
-            if(page=="live"&&current==null&&!recording&&pending==0){
-                current=session;quickOnlySession=now;playbackOrder.clear();playbackOrder.mark(0)
-            }
+            val now=maxOf(item.time,(sessions.maxOfOrNull{it.time}?:0L)+1L)
+            persist(Session("照片翻译",listOf(item),time=now))
         }
-        photoDialog=false;photoBitmap=null;message=if(chosen!=null)"已加入会话。" else "已保存至记录。"
-        summarizeFinishedPhotoSession(chosen?.time)
+    }
+    private fun saveGallery(bitmap:android.graphics.Bitmap){
+        if(galleryBusy)return
+        if(android.os.Build.VERSION.SDK_INT<29&&androidx.core.content.ContextCompat.checkSelfPermission(this,Manifest.permission.WRITE_EXTERNAL_STORAGE)!=PackageManager.PERMISSION_GRANTED){
+            pendingGallery=bitmap;storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE);return
+        }
+        galleryBusy=true;galleryMessage=""
+        photoWorker.execute{
+            val result=runCatching{exportPhoto(applicationContext,bitmap)}
+            runOnUiThread{galleryBusy=false;galleryRevision++;galleryMessage=if(result.isSuccess)"已保存到相册" else "无法保存到相册"}
+        }
     }
     @Composable private fun PhotoPage(){
-        val scheme=MaterialTheme.colorScheme
-        var menu by remember{mutableStateOf(false)}
+        var sourceMenu by remember{mutableStateOf(false)}
         var targetMenu by remember{mutableStateOf(false)}
-        Dialog(onDismissRequest={closePhoto()},
-            properties=DialogProperties(usePlatformDefaultWidth=false,dismissOnBackPress=!photoBusy,dismissOnClickOutside=false)){
-            Surface(Modifier.fillMaxWidth().padding(horizontal=14.dp).heightIn(max=680.dp),shape=RoundedCornerShape(18.dp),color=scheme.background){
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Text("拍照翻译",fontSize=23.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                        IconButton(onClick={closePhoto()},enabled=!photoBusy){NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(21.dp))}
+        val frozen=photoBitmap
+        val online=cloud&&networkConnected&&api.key.isNotBlank()
+        Dialog(onDismissRequest={closePhoto()},properties=DialogProperties(usePlatformDefaultWidth=false,dismissOnBackPress=!photoBusy,dismissOnClickOutside=false)){
+            Surface(Modifier.fillMaxSize(),color=Color.Black){
+                Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick={closePhoto()},enabled=!photoBusy){NavGlyph("close",Color.White,Modifier.size(23.dp).semantics{contentDescription="关闭"})}
+                        Text("拍照翻译",fontSize=18.sp,fontWeight=FontWeight.Medium,color=Color.White,modifier=Modifier.weight(1f))
+                        if(recording)Text("● 传译",fontSize=12.sp,color=Color(0xFFFF7069))
+                        Spacer(Modifier.width(12.dp))
+                        Text(if(online)"联网" else "离线",fontSize=12.sp,color=Color.White.copy(alpha=.75f))
                     }
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Box(Modifier.weight(1f)){
-                            TextButton(onClick={menu=true},enabled=!photoBusy){Text(if(photoLanguage=="auto")"自动识别" else languageName(photoLanguage))}
-                            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                                for(code in listOf("auto","zh","ru","en"))DropdownMenuItem(text={Text(if(code=="auto")"自动识别" else languageName(code))},onClick={photoLanguage=code;menu=false})
+                    if(frozen==null){
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                            Box{
+                                TextButton(onClick={sourceMenu=true},enabled=!photoBusy){Text(if(photoLanguage=="auto")"自动识别" else languageName(photoLanguage),color=Color.White)}
+                                DropdownMenu(expanded=sourceMenu,onDismissRequest={sourceMenu=false}){
+                                    for(code in listOf("auto","zh","ru","en"))DropdownMenuItem(text={Text(if(code=="auto")"自动识别" else languageName(code))},onClick={photoLanguage=code;sourceMenu=false})
+                                }
+                            }
+                            Text("→",color=Color.White)
+                            Box{
+                                TextButton(onClick={targetMenu=true},enabled=!photoBusy){Text(languageName(photoTarget),color=Color.White)}
+                                DropdownMenu(expanded=targetMenu,onDismissRequest={targetMenu=false}){
+                                    for(code in listOf("zh","ru","en"))DropdownMenuItem(text={Text(languageName(code))},onClick={photoTarget=code;targetMenu=false})
+                                }
                             }
                         }
-                        Text("→",color=scheme.onSurfaceVariant)
-                        Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd){
-                            TextButton(onClick={targetMenu=true},enabled=!photoBusy){Text(languageName(photoTarget))}
-                            DropdownMenu(expanded=targetMenu,onDismissRequest={targetMenu=false}){
-                                for(code in listOf("zh","ru","en"))DropdownMenuItem(text={Text(languageName(code))},onClick={photoTarget=code;photoResult=null;targetMenu=false})
+                        if(online)Text("联网时会发送识别文字及拍摄的照片。",fontSize=11.sp,color=Color.White.copy(alpha=.65f),modifier=Modifier.padding(horizontal=20.dp,vertical=4.dp))
+                        if(cameraGranted){
+                            CameraTranslationPreview(this@MainActivity,regionTranslator,photoLanguage,photoTarget,api,online,!photoBusy,
+                                onCapture={capturePhoto(it)},onError={photoError=it},modifier=Modifier.weight(1f).fillMaxWidth()){
+                                shutter,ready->
+                                PhotoCaptureControls(shutter,ready)
+                            }
+                        }else{
+                            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                                TextButton(onClick={cameraPermission.launch(Manifest.permission.CAMERA)}){Text("允许相机访问",color=Color.White)}
+                            }
+                            PhotoCaptureControls({},false)
+                        }
+                    }else{
+                        val visible=if(photoShowTranslation)photoTranslatedBitmap?:frozen else frozen
+                        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                            Image(visible.asImageBitmap(),"照片",Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
+                            if(photoBusy)Surface(color=Color.Black.copy(alpha=.72f),shape=corner){
+                                Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    CircularProgressIndicator(Modifier.size(16.dp),color=Color.White,strokeWidth=2.dp)
+                                    Text("正在翻译…",color=Color.White,fontSize=13.sp)
+                                }
                             }
                         }
-                    }
-                    Text(if(cloud&&networkConnected&&api.key.isNotBlank())"网络模式" else "本地模式",fontSize=12.sp,color=scheme.onSurfaceVariant)
-                    if(cloud&&networkConnected&&api.key.isNotBlank()&&visionAvailable(api))
-                        Text("照片将发送至您配置的 API 进行识别。",fontSize=12.sp,color=scheme.onSurfaceVariant)
-                    if(recording)Text("会话正在录音",fontSize=12.sp,color=scheme.primary)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        Button(onClick={launchCamera()},enabled=!photoBusy,modifier=Modifier.weight(1f),shape=corner){Text("拍照")}
-                        OutlinedButton(onClick={runCatching{pickPhoto.launch("image/*")}.onFailure{photoError="无法打开照片。"}},enabled=!photoBusy,modifier=Modifier.weight(1f),shape=corner){Text("选取照片")}
-                    }
-                    photoBitmap?.let{img->Image(img.asImageBitmap(),contentDescription="所选照片",modifier=Modifier.fillMaxWidth().heightIn(max=190.dp).clip(corner),contentScale=ContentScale.Fit)}
-                    if(photoBusy)Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                        CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-                        Text(if(photoSource.isBlank())"正在识别文字…" else "正在翻译…",fontSize=13.sp,color=scheme.onSurfaceVariant)
-                    }
-                    if(photoError.isNotBlank())Text(photoError,fontSize=13.sp,color=scheme.onSurfaceVariant)
-                    if(photoSource.isNotBlank()){
-                        Panel{
-                            Text("识别文字",fontSize=13.sp,color=scheme.onSurfaceVariant)
-                            if(photoConfidence in 0..59)Text("部分文字可能不准确，请核对原文。",fontSize=12.sp,color=scheme.onSurfaceVariant)
-                            BasicTextField(value=photoSource,onValueChange={photoSource=it;photoResult=null;photoError=""},
-                                enabled=!photoBusy,textStyle=TextStyle(fontSize=16.sp,lineHeight=24.sp,color=scheme.onSurface),
-                                modifier=Modifier.fillMaxWidth().semantics{contentDescription="识别文字"})
-                            HorizontalDivider(color=scheme.outline.copy(alpha=.5f))
-                            TextButton(onClick={translatePhoto()},enabled=!photoBusy&&photoSource.isNotBlank()){Text("翻译")}
+                        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.Center){
+                            TextButton(onClick={photoShowTranslation=false},enabled=!photoBusy){Text("原图",color=if(!photoShowTranslation)Color.White else Color.LightGray)}
+                            TextButton(onClick={photoShowTranslation=true},enabled=!photoBusy&&photoTranslatedBitmap!=null){Text("译文",color=if(photoShowTranslation&&photoTranslatedBitmap!=null)Color.White else Color.Gray)}
                         }
-                        photoResult?.let{r->Panel{
-                            Text("译文",fontSize=13.sp,color=scheme.onSurfaceVariant)
-                            SelectionContainer{Text(r.translated.ifBlank{"暂无译文"},fontSize=17.sp,lineHeight=25.sp,color=scheme.onSurface)}
-                            if(r.error.isNotBlank())Text(r.error,fontSize=12.sp,color=scheme.onSurfaceVariant)
-                            TextButton(onClick={copyText(r.translated)},enabled=r.translated.isNotBlank()){Text("复制")}
-                        }}
-                    }
-                    if(photoVisionNotes.isNotBlank())Panel{
-                        Text("照片说明",fontSize=13.sp,color=scheme.onSurfaceVariant)
-                        SelectionContainer{Text(photoVisionNotes,fontSize=14.sp,lineHeight=21.sp)}
-                    }
-                    if(stagedPhoto!=null||photoSource.isNotBlank()){
-                        Button(onClick={savePhotoToSession()},enabled=!photoBusy&&!finishing,
-                            modifier=Modifier.fillMaxWidth(),shape=corner){
-                            Text(if(photoSessionId!=null)"加入当前会话" else "保存记录")
+                        if(photoSaved)Text(if(photoSessionId!=null)"已加入会话" else "已存入记录",fontSize=12.sp,color=Color.White.copy(alpha=.75f),modifier=Modifier.align(Alignment.CenterHorizontally))
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
+                            TextButton(onClick={resetPhoto()},enabled=!photoBusy){Text("继续拍摄",color=Color.White)}
+                            TextButton(onClick={saveGallery(visible)},enabled=!photoBusy&&!galleryBusy){Text("保存到相册",color=Color.White)}
                         }
-                    }else if(!photoBusy)Text("可拍摄标识、表格或文件中的文字。",fontSize=13.sp,color=scheme.onSurfaceVariant)
-                    Text("照片保存在此设备上。网络模式下，照片可能发送至您配置的 API 以供识别和整理。",fontSize=12.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
+                    }
+                    if(photoError.isNotBlank())Text(photoError,fontSize=12.sp,color=Color(0xFFFFB568),modifier=Modifier.padding(horizontal=16.dp,vertical=6.dp))
+                    if(galleryMessage.isNotBlank())Text(galleryMessage,fontSize=12.sp,color=Color.White,modifier=Modifier.align(Alignment.CenterHorizontally).padding(bottom=8.dp))
                 }
+            }
+        }
+    }
+    private fun openGalleryPicker(){
+        runCatching{pickPhoto.launch("image/*")}.onFailure{photoError="无法打开照片。"}
+    }
+    private fun openPhotoGallery(){
+        val permission=if(android.os.Build.VERSION.SDK_INT>=33)Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
+        if(!requestedGalleryRead&&androidx.core.content.ContextCompat.checkSelfPermission(this,permission)!=PackageManager.PERMISSION_GRANTED){
+            requestedGalleryRead=true;galleryReadPermission.launch(permission)
+        }else openGalleryPicker()
+    }
+    @Composable private fun PhotoCaptureControls(shutter:()->Unit,ready:Boolean){
+        var thumbnail by remember{mutableStateOf<android.graphics.Bitmap?>(null)}
+        LaunchedEffect(galleryRevision){
+            thumbnail=withContext(Dispatchers.IO){latestGalleryThumbnail(applicationContext)}
+        }
+        val circle=androidx.compose.foundation.shape.CircleShape
+        Box(Modifier.fillMaxWidth().heightIn(min=92.dp).padding(horizontal=24.dp,vertical=12.dp)){
+            Box(Modifier.align(Alignment.CenterStart).size(48.dp).clip(circle)
+                .background(Color(0xFF24262A)).border(1.dp,Color.White.copy(alpha=.28f),circle)
+                .clickable(enabled=!photoBusy,onClick={openPhotoGallery()}).semantics{contentDescription="相册"},
+                contentAlignment=Alignment.Center){
+                thumbnail?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
+                    ?:Canvas(Modifier.size(24.dp)){
+                        val stroke=1.5.dp.toPx();val w=size.width;val h=size.height
+                        drawRoundRect(Color.White,Offset(w*.08f,h*.10f),Size(w*.84f,h*.80f),androidx.compose.ui.geometry.CornerRadius(w*.10f),style=Stroke(stroke))
+                        drawCircle(Color.White,w*.09f,center=Offset(w*.33f,h*.35f),style=Stroke(stroke))
+                        drawPath(Path().apply{moveTo(w*.12f,h*.76f);lineTo(w*.39f,h*.50f);lineTo(w*.57f,h*.66f);lineTo(w*.72f,h*.40f);lineTo(w*.89f,h*.62f)},Color.White,style=Stroke(stroke,cap=StrokeCap.Round))
+                    }
+            }
+            Box(Modifier.align(Alignment.Center).size(64.dp).clip(circle)
+                .border(2.dp,if(ready)Color(0xFF2859CC) else Color.Gray,circle)
+                .clickable(enabled=ready,onClick=shutter).semantics{contentDescription="拍照"},
+                contentAlignment=Alignment.Center){
+                Box(Modifier.size(54.dp).background(Color.Black.copy(alpha=.12f),circle))
             }
         }
     }
@@ -940,19 +945,24 @@ class MainActivity : ComponentActivity() {
         }
     }
     @Composable private fun PhotoViewer(name:String){
-        var image by remember(name){mutableStateOf<android.graphics.Bitmap?>(null)}
-        var failed by remember(name){mutableStateOf(false)}
+        val item=sessions.asSequence().flatMap{it.items.asSequence()}.firstOrNull{it.photoAttachment==name}
+        val translatedName=item?.translatedPhotoAttachment.orEmpty()
+        var showTranslation by remember(name){mutableStateOf(translatedName.isNotBlank())}
+        val selected=if(showTranslation&&translatedName.isNotBlank())translatedName else name
+        var image by remember(selected){mutableStateOf<android.graphics.Bitmap?>(null)}
+        var failed by remember(selected){mutableStateOf(false)}
         var scale by remember(name){mutableFloatStateOf(1f)}
         var pan by remember(name){mutableStateOf(Offset.Zero)}
         val transform=rememberTransformableState{zoom,offset,_->
             scale=(scale*zoom).coerceIn(1f,6f);pan=if(scale==1f)Offset.Zero else pan+offset
         }
-        LaunchedEffect(name){
+        LaunchedEffect(selected){
             image=withContext(Dispatchers.IO){runCatching{
-                photoOcr.decode(android.net.Uri.fromFile(photoAttachments.file(name)?:error("Missing photo")),4096)
+                photoOcr.decode(android.net.Uri.fromFile(photoAttachments.file(selected)?:error("Missing photo")),4096)
             }.getOrNull()}
             failed=image==null
         }
+        LaunchedEffect(name){galleryMessage=""}
         Dialog(onDismissRequest={photoViewer=null},properties=DialogProperties(usePlatformDefaultWidth=false)){
             Surface(Modifier.fillMaxSize(),color=Color.Black){
                 Column(Modifier.fillMaxSize().safeDrawingPadding()){
@@ -967,6 +977,13 @@ class MainActivity : ComponentActivity() {
                         },contentScale=ContentScale.Fit)}
                         if(image==null){if(failed)Text("无法读取照片。",color=Color.White) else CircularProgressIndicator(color=Color.White)}
                     }
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                        TextButton(onClick={showTranslation=false}){Text("原图",color=if(!showTranslation)Color.White else Color.Gray)}
+                        TextButton(onClick={showTranslation=true},enabled=translatedName.isNotBlank()){Text("译文",color=if(showTranslation)Color.White else Color.Gray)}
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick={image?.let{saveGallery(it)}},enabled=image!=null&&!galleryBusy){Text("保存到相册",color=Color.White)}
+                    }
+                    if(galleryMessage.isNotBlank())Text(galleryMessage,fontSize=12.sp,color=Color.White,modifier=Modifier.align(Alignment.CenterHorizontally).padding(bottom=8.dp))
                 }
             }
         }
@@ -1454,7 +1471,7 @@ class MainActivity : ComponentActivity() {
         if(needsSessionSummary(s)&&online&&config.key.isNotBlank()&&engine.hasInternetConnection()&&!(photoDialog&&photoSessionId==id)) summarize(s,config)
     }
     private fun summarize(s:Session,config:ApiConfig=api) {
-        if(summaryBusy!=null)return
+        if(summaryBusy!=null||photoBusy&&s.items.any{it.photoInput&&it.error=="正在识别…"})return
         if(current?.time==s.time&&(recording||finishing||pending>0))return
         if(summarySpeech(s.items).isEmpty()){message="没有可供总结的文字记录";return}
         networkConnected=engine.hasInternetConnection()
@@ -1484,7 +1501,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun canDeleteSession(id:Long)=current?.takeIf{recording||finishing||pending>0}?.time!=id&&summaryBusy!=id
+    private fun canDeleteSession(id:Long)=current?.takeIf{recording||finishing||pending>0}?.time!=id&&summaryBusy!=id&&!(photoBusy&&sessions.firstOrNull{it.time==id}?.items?.any{it.photoInput&&it.error=="正在识别…"}==true)
     private fun deleteSession(id:Long){
         if(!canDeleteSession(id))return
         val removed=attachmentIds(sessions.filter{it.time==id})
@@ -1849,7 +1866,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.16")
+                SettingsRow("版本",value="0.6.17")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -1862,7 +1879,7 @@ class MainActivity : ComponentActivity() {
                     Text("// ASTROLAB",fontSize=14.sp,letterSpacing=.7.sp,fontWeight=FontWeight.Medium,color=scheme.onSurface)
                     Spacer(Modifier.width(4.dp))
                     Canvas(Modifier.size(8.dp).offset(y=3.dp)){drawPath(Path().apply{moveTo(size.width,0f);lineTo(size.width,size.height);lineTo(0f,size.height);close()},cobalt)}
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text("Interpreter",fontSize=14.sp,fontWeight=FontWeight.Medium,color=scheme.onSurface)
                 }
                 Text("Developed by node0",fontSize=12.sp,color=scheme.onSurfaceVariant)
@@ -1885,13 +1902,6 @@ class MainActivity : ComponentActivity() {
             if(r==TextToSpeech.LANG_MISSING_DATA||r==TextToSpeech.LANG_NOT_SUPPORTED){message="系统缺少对应语音包";return}
         }
         t.speak(text,TextToSpeech.QUEUE_ADD,null,System.nanoTime().toString())
-    }
-    override fun onSaveInstanceState(outState:Bundle){
-        super.onSaveInstanceState(outState)
-        cameraFile?.let{outState.putString("cameraFile",it.absolutePath)}
-        photoSessionId?.let{outState.putLong("photoSessionId",it)}
-        outState.putString("photoLanguage",photoLanguage)
-        outState.putString("photoTarget",photoTarget)
     }
     override fun onDestroy(){
         connectivityCallback?.let{cb->runCatching{connectivityManager?.unregisterNetworkCallback(cb)}}

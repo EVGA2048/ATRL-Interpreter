@@ -384,4 +384,4 @@ internal fun photoSegment(raw:String,translated:String,language:String,target:St
 
 internal data class VisionReading(val source:String,val translation:String,val notes:String,val language:String)
 internal fun validPhotoAttachment(name:String)=name.length==36&&name.endsWith(".img")&&name.take(32).all{it in "0123456789abcdef"}
-internal fun attachmentIds(sessions:List<Session>)=sessions.flatMap{it.items}.map{it.photoAttachment}.filter(::validPhotoAttachment).toSet()
+internal fun attachmentIds(sessions:List<Session>)=sessions.flatMap{it.items}.flatMap{listOf(it.photoAttachment,it.translatedPhotoAttachment)}.filter(::validPhotoAttachment).toSet()

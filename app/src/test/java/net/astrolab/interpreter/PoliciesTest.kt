@@ -272,4 +272,13 @@ class PoliciesTest {
         assertEquals(listOf(item),summarySpeech(session.items))
         assertEquals(setOf(name),attachmentIds(listOf(session)))
     }
+    @Test fun dualPhotoAttachmentsAndSceneChange(){
+        val original="0123456789abcdef0123456789abcdef.img"
+        val translated="fedcba9876543210fedcba9876543210.img"
+        val item=photoSegment("test","测试","en","zh",1L).copy(photoAttachment=original,translatedPhotoAttachment=translated)
+        assertEquals(setOf(original,translated),attachmentIds(listOf(Session("照片",listOf(item)))))
+        assertTrue(sameFrame(intArrayOf(40,50,60,70),intArrayOf(41,52,58,71)))
+        assertFalse(sameFrame(intArrayOf(40,50,60,70),intArrayOf(80,10,120,5)))
+        assertFalse(sameFrame(intArrayOf(1),intArrayOf(1,2)))
+    }
 }

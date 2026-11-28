@@ -1,5 +1,12 @@
 # Development log
 
+## 0.6.17
+
+- Replace external camera with an in-app CameraX preview. Detect text-line regions locally, apply blurred background patches and translated text, invalidate stale patches after camera motion. Refine cached translations using the configured API without continuously uploading camera frames.
+- Freeze the preview frame on shutter, save original immediately and add it automatically to an active conversation. Store a separate composited JPEG when overlay translation succeeds.
+- Switch original/translated image in capture and history viewers; export the selected image to the gallery. Use a cobalt shutter ring and circular latest accessible gallery thumbnail, with permission fallback.
+- Camera accuracy, responsiveness and microphone concurrency require device verification; captures currently use preview resolution.
+
 ## 0.6.16
 
 - Keep original photos in app-private attachments, with thumbnail and zoom viewer; remove unreferenced photos on session deletion.

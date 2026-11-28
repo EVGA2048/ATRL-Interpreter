@@ -21,6 +21,14 @@ internal class PhotoAttachments(private val context:Context){
             return file
         }catch(e:Throwable){file.delete();throw e}
     }
+    fun saveBitmap(bitmap:android.graphics.Bitmap):String{
+        staged.mkdirs()
+        val temp=File(staged,UUID.randomUUID().toString().replace("-","")+".img")
+        try{
+            temp.outputStream().use{check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,94,it))}
+            return commit(temp)
+        }catch(e:Throwable){temp.delete();throw e}
+    }
     fun commit(file:File):String{
         require(file.parentFile==staged&&validPhotoAttachment(file.name)&&file.isFile)
         stored.mkdirs()
