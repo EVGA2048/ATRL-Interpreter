@@ -202,6 +202,7 @@ class MainActivity : ComponentActivity() {
     private var downloading by mutableStateOf(false)
     private var autoSpeak by mutableStateOf(false)
     private var tts: TextToSpeech? = null
+    private val localSpeech by lazy{LocalSpeech(applicationContext)}
     private var ttsReady by mutableStateOf(false)
     private var ttsNotice by mutableStateOf("")
     private var summaryBusy by mutableStateOf<Long?>(null)
@@ -742,8 +743,8 @@ class MainActivity : ComponentActivity() {
                         if(cameraGranted){
                             CameraTranslationPreview(this@MainActivity,regionTranslator,photoLanguage,photoTarget,api,online,!photoBusy,
                                 onCapture={capturePhoto(it)},onError={photoError=it},modifier=Modifier.weight(1f).fillMaxWidth()){
-                                shutter,ready->
-                                PhotoCaptureControls(shutter,ready)
+                                shutter,ready,lenses->
+                                PhotoCaptureControls(shutter,ready,lenses)
                             }
                         }else{
                             Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
@@ -791,7 +792,7 @@ class MainActivity : ComponentActivity() {
             requestedGalleryRead=true;galleryReadPermission.launch(permission)
         }else openGalleryPicker()
     }
-    @Composable private fun PhotoCaptureControls(shutter:()->Unit,ready:Boolean){
+    @Composable private fun PhotoCaptureControls(shutter:()->Unit,ready:Boolean,lenses:@Composable ()->Unit={}){
         var thumbnail by remember{mutableStateOf<android.graphics.Bitmap?>(null)}
         LaunchedEffect(galleryRevision){
             thumbnail=withContext(Dispatchers.IO){latestGalleryThumbnail(applicationContext)}
@@ -816,6 +817,7 @@ class MainActivity : ComponentActivity() {
                 contentAlignment=Alignment.Center){
                 Box(Modifier.size(54.dp).background(Color.Black.copy(alpha=.12f),circle))
             }
+            Box(Modifier.align(Alignment.CenterEnd).size(48.dp),contentAlignment=Alignment.Center){lenses()}
         }
     }
     private fun copyText(value:String){
@@ -1167,7 +1169,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Surface(onClick={if(autoSpeak){autoSpeak=false;tts?.stop()}else if(ttsReady)autoSpeak=true else ttsNotice="系统语音引擎尚不可用。"},modifier=Modifier.size(54.dp).semantics{contentDescription=if(autoSpeak)"关闭自动朗读" else "开启自动朗读";selected=autoSpeak},shape=RoundedCornerShape(14.dp),color=if(autoSpeak)scheme.primary.copy(alpha=.12f) else scheme.surface){
+                Surface(onClick={if(autoSpeak){autoSpeak=false;tts?.stop();localSpeech.stop()}else if(ttsReady||localSpeech.available(nativeLanguage)||localSpeech.available(partnerLanguage))autoSpeak=true else ttsNotice="未安装可用语音包。"},modifier=Modifier.size(54.dp).semantics{contentDescription=if(autoSpeak)"关闭自动朗读" else "开启自动朗读";selected=autoSpeak},shape=RoundedCornerShape(14.dp),color=if(autoSpeak)scheme.primary.copy(alpha=.12f) else scheme.surface){
                     Box(contentAlignment=Alignment.Center){NavGlyph("speaker",if(autoSpeak)scheme.primary else scheme.onSurfaceVariant,Modifier.size(23.dp))}
                 }
                 val buttonColor by animateColorAsState(if(recording)Color(0xFFBE3941) else scheme.primary,tween(180),label="capture")
@@ -1574,6 +1576,7 @@ class MainActivity : ComponentActivity() {
         summaryErrors=summaryErrors-id
         if(viewed==id)viewed=null
     }
+    private var collapsedRecordDays by mutableStateOf(setOf<String>())
     @Composable private fun NotesPage(){
         val scheme=MaterialTheme.colorScheme
         var opened by remember{mutableStateOf<Long?>(null)}
@@ -1588,10 +1591,21 @@ class MainActivity : ComponentActivity() {
         }
         val dateFormat=java.text.SimpleDateFormat("yyyy年 M月 d日",Locale.CHINA)
         sessions.groupBy{dateFormat.format(java.util.Date(it.time))}.forEach{(day,entries)->
-            Row(Modifier.fillMaxWidth().padding(start=6.dp,top=12.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            val collapsed=day in collapsedRecordDays
+            Row(Modifier.fillMaxWidth().clickable{
+                close()
+                collapsedRecordDays=if(collapsed)collapsedRecordDays-day else collapsedRecordDays+day
+            }.semantics{contentDescription=day+if(collapsed)"，展开" else "，折叠"}.padding(horizontal=6.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(day,fontSize=18.sp,fontWeight=FontWeight.SemiBold,color=scheme.onSurface)
                 Text(java.text.SimpleDateFormat("EEEE",Locale.CHINA).format(java.util.Date(entries.first().time)),fontSize=12.sp,color=scheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                if(collapsed)Text(entries.size.toString(),fontSize=12.sp,color=scheme.onSurfaceVariant)
+                Canvas(Modifier.size(16.dp).rotate(if(collapsed)-90f else 0f)){
+                    val w=size.width;val h=size.height
+                    drawPath(Path().apply{moveTo(w*.22f,h*.38f);lineTo(w*.5f,h*.66f);lineTo(w*.78f,h*.38f)},scheme.onSurfaceVariant,style=Stroke(1.6.dp.toPx(),cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round))
+                }
             }
+            AnimatedVisibility(visible=!collapsed){
             Surface(shape=RoundedCornerShape(16.dp),color=scheme.surface){
                 Column(Modifier.fillMaxWidth()){
                     entries.forEachIndexed{i,session->
@@ -1608,6 +1622,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1864,7 +1879,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             SettingsSection("朗读"){
-                SettingsRow("语音引擎",value=if(ttsReady)"系统引擎" else "不可用",onClick={openSpeechSettings()})
+                SettingsRow("俄语语音",value=if(localSpeech.available("ru"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
+                SettingsDivider()
+                SettingsRow("中英语音",value=if(localSpeech.available("zh"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
                 SettingsDivider()
                 SettingsRow("试听中文",onClick={speak("您好，欢迎使用 Interpreter。","zh")})
                 SettingsDivider()
@@ -1956,7 +1973,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.21")
+                SettingsRow("版本",value="0.6.22")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -1987,6 +2004,10 @@ class MainActivity : ComponentActivity() {
         val code=conversationLanguage(language,text)
         val locale=when(code){"zh"->Locale.SIMPLIFIED_CHINESE;"en"->Locale.US;"ru"->Locale("ru","RU");else->return}
         val label=languageName(code)
+        if(localSpeech.available(code)){
+            localSpeech.speak(text,code){runOnUiThread{autoSpeak=false;ttsNotice="本地语音合成失败，请检查语音包。"}}
+            return
+        }
         if(!ttsReady){ttsNotice="系统语音引擎尚不可用。请检查文字转语音设置。";autoSpeak=false;return}
         val t=tts?:return
         val localOnly=!cloud||!engine.hasInternetConnection()

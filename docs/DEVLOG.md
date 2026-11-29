@@ -1,5 +1,12 @@
 # Development log
 
+## 0.6.22
+
+- Center the zoom dial independently of other controls. Move lens selection to the bottom-right circle, symmetric with the gallery thumbnail.
+- Collapse and expand history by date; maintain the collapsed groups while navigating within the activity.
+- Add optional on-device Sherpa-ONNX VITS speech packs and serialized AudioTrack playback. Russian MMS and Chinese/English MeloTTS are provisioned separately on a development device, with checked hashes. Retain system TTS when no local model is installed.
+- Host inference produced samples using the Russian and Chinese models. Actual Android playback and latency still require a device test. Direct Chinese/Russian translation model replacement remains pending.
+
 ## 0.6.21
 
 - Persist native and partner languages (default Chinese/Russian). Face-to-face mode rotates foreign-language text rather than always rotating translations; apply to partial captions and final text without changing archived content.

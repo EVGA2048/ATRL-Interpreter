@@ -23,6 +23,9 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -329,7 +332,7 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
 @Composable internal fun CameraTranslationPreview(
     activity:ComponentActivity,translator:RegionTranslator,source:String,target:String,config:ApiConfig,online:Boolean,
     enabled:Boolean,onCapture:(Bitmap)->Unit,onError:(String)->Unit,
-    modifier:Modifier=Modifier,controls:@Composable (capture:()->Unit,ready:Boolean)->Unit
+    modifier:Modifier=Modifier,controls:@Composable (capture:()->Unit,ready:Boolean,lenses:@Composable ()->Unit)->Unit
 ){
     val view=remember{PreviewView(activity).apply{
         implementationMode=PreviewView.ImplementationMode.COMPATIBLE
@@ -569,29 +572,44 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
         }
         zoom?.let{z->
             val factor=activeCamera?.cameraInfo?.nativeRatio()?:1f
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-                if(availableLenses.size>1){
-                    Box{
-                        TextButton(onClick={lensMenu=true},enabled=enabled){Text("镜头",color=Color.White,fontSize=12.sp)}
-                        DropdownMenu(expanded=lensMenu,onDismissRequest={lensMenu=false}){
-                            availableLenses.forEachIndexed{index,info->
-                                val ratio=info.intrinsicZoomRatio
-                                val label=if(ratio.isFinite()&&ratio>0f)cameraZoomLabel(ratio)+" 镜头" else if(index==0)"主镜头" else "后置镜头 "+(index+1)
-                                DropdownMenuItem(text={Text(label)},onClick={selectedLens=if(index==0)null else info;lensMenu=false})
-                            }
-                        }
-                    }
-                }
-                if(z.maxZoomRatio-z.minZoomRatio>.02f){
+            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp),contentAlignment=Alignment.Center){
+                if(z.maxZoomRatio-z.minZoomRatio>.02f)
                     CameraZoomDial(desiredZoom,z.minZoomRatio,z.maxZoomRatio,factor,ready&&enabled,
                         onDrag={delta,pixels->setZoom(dragCameraZoom(desiredZoom,delta,pixels,z.minZoomRatio,z.maxZoomRatio))},
-                        onSet={setZoom(it)},modifier=Modifier.weight(1f))
-                }
+                        onSet={setZoom(it)},modifier=Modifier.fillMaxWidth())
             }
         }
         controls({
             val frame=view.bitmap
             if(frame!=null)onCapture(frame) else latestError("相机尚未就绪。")
-        },ready&&enabled)
+        },ready&&enabled){
+            if(availableLenses.size>1){
+                Box{
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color(0xFF24262A)).border(1.dp,Color.White.copy(alpha=.28f),androidx.compose.foundation.shape.CircleShape)
+                            .clickable(enabled=enabled&&ready){lensMenu=true}.semantics{contentDescription="切换镜头"},
+                        contentAlignment=Alignment.Center){
+                        Canvas(Modifier.size(25.dp)){
+                            val w=size.width;val h=size.height;val stroke=1.5.dp.toPx()
+                            drawCircle(Color.White,w*.28f,Offset(w*.5f,h*.5f),style=Stroke(stroke))
+                            drawArc(Color.White,205f,115f,false,topLeft=Offset(w*.06f,h*.06f),size=Size(w*.88f,h*.88f),style=Stroke(stroke,cap=StrokeCap.Round))
+                            drawArc(Color.White,25f,115f,false,topLeft=Offset(w*.06f,h*.06f),size=Size(w*.88f,h*.88f),style=Stroke(stroke,cap=StrokeCap.Round))
+                            drawLine(Color.White,Offset(w*.84f,h*.15f),Offset(w*.84f,h*.34f),stroke,StrokeCap.Round)
+                            drawLine(Color.White,Offset(w*.84f,h*.15f),Offset(w*.65f,h*.15f),stroke,StrokeCap.Round)
+                            drawLine(Color.White,Offset(w*.16f,h*.85f),Offset(w*.16f,h*.66f),stroke,StrokeCap.Round)
+                            drawLine(Color.White,Offset(w*.16f,h*.85f),Offset(w*.35f,h*.85f),stroke,StrokeCap.Round)
+                        }
+                    }
+                    DropdownMenu(expanded=lensMenu,onDismissRequest={lensMenu=false}){
+                        availableLenses.forEachIndexed{index,info->
+                            val ratio=info.intrinsicZoomRatio
+                            val label=if(ratio.isFinite()&&ratio>0f)cameraZoomLabel(ratio)+" 镜头" else if(index==0)"主镜头" else "后置镜头 "+(index+1)
+                            DropdownMenuItem(text={Text(label)},onClick={selectedLens=if(index==0)null else info;lensMenu=false})
+                        }
+                    }
+                }
+            }
+        }
     }
 }

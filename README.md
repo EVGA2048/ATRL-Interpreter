@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.6.21-2859CC?style=flat-square" alt="Version 0.6.21">
+  <img src="https://img.shields.io/badge/version-0.6.22-2859CC?style=flat-square" alt="Version 0.6.22">
   <img src="https://img.shields.io/badge/Android-8.0%2B-536275?style=flat-square" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/ABI-ARM64-82996a?style=flat-square" alt="ARM64">
   <img src="https://img.shields.io/badge/status-development-74747B?style=flat-square" alt="In development">
@@ -103,10 +103,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 04 / Development
 
-当前版本 **0.6.21**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
+当前版本 **0.6.22**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
 
 | 版本 | 主要变化 |
 |:--|:--|
+| 0.6.22 | 可选本地语音合成、居中变焦及日期折叠 |
 | 0.6.21 | 母语与对话语言、按语言翻转、朗读诊断及术语匹配 |
 | 0.6.20 | 柔边取色覆盖、连续滑动变焦盘 |
 | 0.6.19 | LSTM OCR、实时覆盖层与运动跟随、异步照片翻译 |
@@ -157,3 +158,7 @@ Currently in development. Built with Kotlin, Jetpack Compose and sherpa-onnx.
 ---
 
 <p align="center"><sub>ASTROLAB / Interpreter</sub></p>
+
+### 可选离线语音包（开发设备）
+
+语音模型不随 APK 分发。个人非商业开发测试可从 Sherpa-ONNX 的 tts-models 发布页取得 vits-mms-rus 和 vits-melo-tts-zh_en，解压至同一目录后运行 `scripts/install-voice-packs.sh <目录>`。需已安装可调试版本并连接 ADB。俄语 MMS 模型适用 CC BY-NC 4.0，不得用于商业用途。中英 MeloTTS 模型来源和许可参见 docs/licenses/Offline-TTS.txt。
