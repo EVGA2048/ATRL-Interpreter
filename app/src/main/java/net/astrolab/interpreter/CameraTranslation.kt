@@ -20,6 +20,8 @@ import androidx.camera.core.FocusMeteringAction
 import android.view.GestureDetector
 import android.view.ScaleGestureDetector
 import android.view.MotionEvent
+import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -59,7 +61,7 @@ import kotlin.math.min
 
 internal data class PhotoTextRegion(val rect:Rect,val text:String,val confidence:Float)
 internal data class RegionTranslation(val region:PhotoTextRegion,val translation:String)
-internal data class PhotoOverlayResult(val overlay:Bitmap,val source:String,val translation:String,val confidence:Int,val translatedCount:Int)
+internal data class PhotoOverlayResult(val overlay:Bitmap,val source:String,val translation:String,val confidence:Int,val translatedCount:Int,val regions:List<PhotoTextRegion>,val pairs:List<RegionTranslation>)
 
 /** Low-resolution fingerprint of the actual displayed camera frame. */
 internal fun frameSignature(bitmap:Bitmap):IntArray {
@@ -71,13 +73,33 @@ internal fun frameSignature(bitmap:Bitmap):IntArray {
 internal fun sameFrame(a:IntArray,b:IntArray):Boolean =
     a.size==b.size&&a.isNotEmpty()&&a.indices.sumOf{abs(a[it]-b[it])}.toDouble()/a.size<8.0
 
+/** Estimate a small planar translation in the preview fingerprint. Reject unrelated scenes. */
+internal data class FrameShift(val dx:Int,val dy:Int,val error:Double)
+internal fun trackFrame(a:IntArray,b:IntArray,width:Int=48,height:Int=64):FrameShift?{
+    if(a.size!=width*height||b.size!=a.size||width<16||height<16)return null
+    var best:FrameShift?=null
+    for(dy in -4..4)for(dx in -4..4){
+        var sum=0L;var count=0
+        for(y in 5 until height-5 step 2)for(x in 5 until width-5 step 2){
+            // Compare local gradients instead of absolute brightness to tolerate auto exposure.
+            val i=y*width+x;val j=(y+dy)*width+x+dx
+            sum+=abs((a[i+1]-a[i-1])-(b[j+1]-b[j-1]))
+            sum+=abs((a[i+width]-a[i-width])-(b[j+width]-b[j-width]))
+            count+=2
+        }
+        val score=sum.toDouble()/count+(.12*(abs(dx)+abs(dy)))
+        if(best==null||score<best.error)best=FrameShift(dx,dy,score)
+    }
+    val candidate=best?:return null
+    return candidate.takeIf{it.error<8.5}
+}
 internal class RegionTranslator(private val ocr:PhotoOcr,private val engine:Engine){
     private val cache=object:LinkedHashMap<String,String>(128,.75f,true){
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,String>?)=size>512
     }
-    private fun local(text:String,target:String):String {
+    private fun local(text:String,target:String,live:Boolean=false):String {
         val lang=mixedCode(text,engine.detectText(text))
-        return if(lang.isBlank()||lang==target)text else runCatching{engine.offline(text,lang,target)}.getOrDefault("")
+        return if(lang.isBlank()||lang==target)text else runCatching{engine.offline(text,lang,target,if(live)2L else 12L)}.getOrDefault("")
     }
     private fun prefix(target:String,config:ApiConfig,online:Boolean)=
         target+"|"+(if(online)config.endpoint+"|"+config.model+"|"+config.key.hashCode() else "local")+"|"
@@ -93,36 +115,56 @@ internal class RegionTranslator(private val ocr:PhotoOcr,private val engine:Engi
         synchronized(cache){translated.forEachIndexed{i,t->if(t.isNotBlank())cache[key+missing[i]]=t}}
         return translated.any{it.isNotBlank()}
     }
-    fun analyze(bitmap:Bitmap,source:String,target:String,config:ApiConfig,online:Boolean,allowCloud:Boolean):PhotoOverlayResult{
-        val all=ocr.regions(bitmap,source)
-        val regions=all.filter{it.confidence>=35f}.take(60)
+    fun detect(bitmap:Bitmap,source:String,live:Boolean):List<PhotoTextRegion>{
+        val longest=max(bitmap.width,bitmap.height)
+        val limit=if(live)1280 else 2200
+        val scale=min(1f,limit.toFloat()/longest)
+        val image=if(scale<1f)Bitmap.createScaledBitmap(bitmap,max(1,(bitmap.width*scale).toInt()),max(1,(bitmap.height*scale).toInt()),true) else bitmap
+        val start=android.os.SystemClock.elapsedRealtime()
+        try{
+            val result=ocr.regions(image,source,live)
+            return result.map{r->
+                val x=bitmap.width.toFloat()/image.width;val y=bitmap.height.toFloat()/image.height
+                r.copy(rect=Rect((r.rect.left*x).toInt(),(r.rect.top*y).toInt(),(r.rect.right*x).toInt(),(r.rect.bottom*y).toInt()))
+            }
+        }finally{
+            if(image!==bitmap)image.recycle()
+            android.util.Log.d("InterpreterOCR","detect_ms="+(android.os.SystemClock.elapsedRealtime()-start)+" live="+live)
+        }
+    }
+    fun analyze(bitmap:Bitmap,source:String,target:String,config:ApiConfig,online:Boolean,allowCloud:Boolean,known:List<PhotoTextRegion>?=null,live:Boolean=false):PhotoOverlayResult{
+        val all=known?:detect(bitmap,source,live)
+        val regions=all.filter{it.confidence>=45f}.take(60)
         val key=prefix(target,config,online)
         val localKey=prefix(target,config,false)
         if(online&&allowCloud)refine(regions.map{it.text},target,config)
         val unavailable=mutableSetOf<String>()
+        val deadline=android.os.SystemClock.elapsedRealtime()+if(live)1800 else 15000
         val pairs=regions.map{r->
             val cached=synchronized(cache){cache[key+r.text]?:cache[localKey+r.text]}
             val lang=mixedCode(r.text,engine.detectText(r.text))
-            val result=cached?:if(lang in unavailable)"" else local(r.text,target).also{
+            val result=cached?:if(lang in unavailable||android.os.SystemClock.elapsedRealtime()>deadline)"" else local(r.text,target,live).also{
                 if(it.isNotBlank())synchronized(cache){cache[localKey+r.text]=it}
                 else unavailable.add(lang)
             }
             RegionTranslation(r,result)
         }
-        val overlay=renderPhotoOverlay(bitmap,pairs)
+        var painted=0
+        val overlay=renderPhotoOverlay(bitmap,pairs){painted=it}
         return PhotoOverlayResult(overlay,all.joinToString("\n"){it.text},
             pairs.joinToString("\n"){it.translation.ifBlank{"[未译] "+it.region.text}},
             if(all.isEmpty())-1 else all.map{it.confidence}.average().toInt(),
-            pairs.count{it.translation.isNotBlank()&&it.translation!=it.region.text})
+            painted,regions,pairs)
     }
     fun close(){ocr.releaseRegions();synchronized(cache){cache.clear()}}
 }
 
 /** Same pixel coordinates for preview patches and exported JPEG. */
-internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>):Bitmap{
+internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>,onPainted:((Int)->Unit)?=null):Bitmap{
     val overlay=Bitmap.createBitmap(source.width,source.height,Bitmap.Config.ARGB_8888)
     val canvas=BitmapCanvas(overlay)
     val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    var painted=0
     for((region,translation) in pairs){
         if(translation.isBlank()||translation.trim()==region.text.trim())continue
         val r=Rect(region.rect)
@@ -134,14 +176,6 @@ internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>):Bit
         reduced.getPixels(colors,0,reduced.width,0,0,reduced.width,reduced.height)
         val light=colors.map{(AndroidColor.red(it)*3+AndroidColor.green(it)*6+AndroidColor.blue(it))/10}.average()
         // Blur the detected original region, then tint enough to hide glyph remnants.
-        canvas.save();canvas.clipRect(r)
-        paint.alpha=255
-        canvas.drawBitmap(reduced,null,r,paint)
-        paint.color=if(light>125)AndroidColor.argb(218,248,248,246) else AndroidColor.argb(225,27,29,31)
-        canvas.drawRect(r,paint)
-        canvas.restore()
-        if(reduced!==crop)reduced.recycle()
-        if(crop!==source)crop.recycle()
         val tp=TextPaint(Paint.ANTI_ALIAS_FLAG).apply{
             color=if(light>125)AndroidColor.rgb(20,23,26) else AndroidColor.WHITE
             typeface=Typeface.create("sans-serif",Typeface.NORMAL)
@@ -151,9 +185,19 @@ internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>):Bit
         fun layout()=StaticLayout.Builder.obtain(translation,0,translation.length,tp,width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0f,1f).build()
         var text=layout()
-        while(text.height>r.height()-2&&tp.textSize>5f){tp.textSize*=.88f;text=layout()}
-        canvas.save();canvas.clipRect(r);canvas.translate(r.left+2f,r.top+max(0f,(r.height()-text.height)/2f));text.draw(canvas);canvas.restore()
+        while(text.height>r.height()-2&&tp.textSize>max(8f,r.height()*.28f)){tp.textSize*=.88f;text=layout()}
+        if(text.height>r.height()-2){if(reduced!==crop)reduced.recycle();if(crop!==source)crop.recycle();continue}
+        canvas.save();canvas.clipRect(r)
+        paint.alpha=255
+        canvas.drawBitmap(reduced,null,r,paint)
+        paint.color=if(light>125)AndroidColor.argb(218,248,248,246) else AndroidColor.argb(225,27,29,31)
+        canvas.drawRect(r,paint)
+        canvas.restore()
+        if(reduced!==crop)reduced.recycle()
+        if(crop!==source)crop.recycle()
+        canvas.save();canvas.clipRect(r);canvas.translate(r.left+2f,r.top+max(0f,(r.height()-text.height)/2f));text.draw(canvas);canvas.restore();painted++
     }
+    onPainted?.invoke(painted)
     return overlay
 }
 internal fun compositePhoto(source:Bitmap,overlay:Bitmap):Bitmap{
@@ -185,9 +229,27 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
         implementationMode=PreviewView.ImplementationMode.COMPATIBLE
         scaleType=PreviewView.ScaleType.FIT_CENTER
     }}
+    val overlayView=remember{ImageView(activity).apply{
+        scaleType=ImageView.ScaleType.FIT_XY
+        isClickable=false;isFocusable=false;importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }}
+    val container=remember{FrameLayout(activity).apply{
+        clipChildren=true
+        addView(view,FrameLayout.LayoutParams(-1,-1))
+        addView(overlayView,FrameLayout.LayoutParams(-1,-1))
+    }}
     var ready by remember{mutableStateOf(false)}
     var patch by remember{mutableStateOf<Bitmap?>(null)}
     var patchSignature by remember{mutableStateOf<IntArray?>(null)}
+    var shift by remember{mutableStateOf<FrameShift?>(null)}
+    var patchEpoch by remember{mutableIntStateOf(-1)}
+    var patchWidth by remember{mutableIntStateOf(0)}
+    var patchHeight by remember{mutableIntStateOf(0)}
+    SideEffect{
+        if(overlayView.tag!==patch){overlayView.setImageBitmap(patch);overlayView.tag=patch}
+        overlayView.translationX=(shift?.dx?:0)*view.width/48f
+        overlayView.translationY=(shift?.dy?:0)*view.height/64f
+    }
     var cameraError by remember{mutableStateOf(false)}
     var activeCamera by remember{mutableStateOf<Camera?>(null)}
     var availableLenses by remember{mutableStateOf<List<CameraInfo>>(emptyList())}
@@ -199,7 +261,7 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
     var focusSerial by remember{mutableIntStateOf(0)}
     var geometryEpoch by remember{mutableIntStateOf(0)}
     fun clearGeometry(){
-        geometryEpoch++;patch=null;patchSignature=null
+        geometryEpoch++;patch=null;patchSignature=null;shift=null
     }
     fun setZoom(value:Float){
         val c=activeCamera?:return
@@ -268,6 +330,7 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
             override fun onDown(e:MotionEvent)=true
             override fun onSingleTapUp(e:MotionEvent):Boolean{
                 if(pinching||!ready||!enabled||camera==null)return false
+                clearGeometry()
                 val serial=++focusSerial
                 focus=FocusMark(e.x,e.y,serial)
                 val point=view.meteringPointFactory.createPoint(e.x,e.y,.16f)
@@ -300,56 +363,86 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
     LaunchedEffect(focus?.serial,focus?.state){
         if(focus!=null){delay(if(focus?.state==0)4000 else 1000);focus=null}
     }
-    // Recognition is backpressured. The actual camera preview continues at native speed.
+    // Preview remains live. OCR boxes and translations are independent of camera rendering.
     LaunchedEffect(ready,source,target,config,online,enabled){
-        patch=null;patchSignature=null
+        patch=null;patchSignature=null;shift=null
         if(!ready||!enabled)return@LaunchedEffect
-        var lastSignature:IntArray?=null
+        var detectedSignature:IntArray?=null
+        var detectedEpoch=-1
+        var detectedWidth=0;var detectedHeight=0
+        var detected:List<PhotoTextRegion>?=null
+        var lastAttempt=0L
         var lastCloud=0L
+        var lastRendered=0L
+        var cloudRevision=0
+        var renderedRevision=-1
         var cloudJob:Job?=null
         while(true){
             val frame=view.bitmap
-            if(frame==null){delay(200);continue}
+            if(frame==null){delay(150);continue}
             val signature=frameSignature(frame)
             val epoch=geometryEpoch
-            if(patch!=null&&lastSignature?.let{sameFrame(it,signature)}==true&&(!online||System.currentTimeMillis()-lastCloud<8000)){
-                frame.recycle();delay(350);continue
+            val now=android.os.SystemClock.elapsedRealtime()
+            val base=detectedSignature
+            val motion=if(base!=null&&detectedEpoch==epoch&&detectedWidth==frame.width&&detectedHeight==frame.height)trackFrame(base,signature) else null
+            val reuse=motion!=null&&detected?.any{it.confidence>=45f}==true&&now-lastAttempt<12000
+            if(reuse&&patch!=null&&cloudRevision==renderedRevision&&now-lastRendered<1500){
+                frame.recycle();delay(250);continue
             }
             try{
-                val now=System.currentTimeMillis()
-                val result=withContext(Dispatchers.IO){translator.analyze(frame,source,target,config,online,false)}
-                if(online&&now-lastCloud>=4000&&cloudJob?.isActive!=true&&result.source.isNotBlank()){
+                // Never keep a failed recognition cached for a static scene.
+                if(!reuse){
+                    detected=withContext(Dispatchers.IO){translator.detect(frame,source,true)}
+                    detectedSignature=signature;detectedEpoch=epoch
+                    detectedWidth=frame.width;detectedHeight=frame.height;lastAttempt=now
+                }
+                val originalRegions=detected.orEmpty()
+                val dx=if(reuse)motion!!.dx*frame.width/48f else 0f
+                val dy=if(reuse)motion!!.dy*frame.height/64f else 0f
+                val regions=originalRegions.map{r->r.copy(rect=Rect(r.rect).apply{offset(dx.toInt(),dy.toInt())})}
+                val eligible=regions.filter{it.confidence>=45f}
+                // Start cloud refinement as soon as OCR is available, before local translation.
+                if(online&&now-lastCloud>=2000&&cloudJob?.isActive!=true&&eligible.isNotEmpty()){
                     lastCloud=now
-                    val lines=result.source.lines()
+                    val lines=eligible.map{it.text}
                     cloudJob=launch{
-                        if(withContext(Dispatchers.IO){translator.refine(lines,target,config)})lastSignature=null
+                        if(withContext(Dispatchers.IO){translator.refine(lines,target,config)})cloudRevision++
                     }
                 }
-                lastSignature=signature
+                val revision=cloudRevision
+                val result=withContext(Dispatchers.IO){translator.analyze(frame,source,target,config,online,false,regions,live=true)}
                 val current=view.bitmap
-                val matches=current?.let{sameFrame(signature,frameSignature(it))}==true
+                val displacement=current?.let{trackFrame(signature,frameSignature(it))}
                 current?.recycle()
-                if(matches&&epoch==geometryEpoch){patch=result.overlay;patchSignature=signature}else{result.overlay.recycle();patch=null;patchSignature=null;lastSignature=null}
+                if(displacement!=null&&epoch==geometryEpoch&&result.translatedCount>0){
+                    patch=result.overlay;patchSignature=signature;shift=displacement;patchEpoch=epoch;patchWidth=frame.width;patchHeight=frame.height
+                    lastRendered=android.os.SystemClock.elapsedRealtime();renderedRevision=revision
+                }else{
+                    result.overlay.recycle()
+                    if(displacement==null||epoch!=geometryEpoch){patch=null;patchSignature=null;shift=null;detected=null;detectedSignature=null}
+                }
+                android.util.Log.d("InterpreterOCR","preview regions="+regions.size+" translated="+result.translatedCount+" tracked="+(displacement!=null))
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){patch=null;patchSignature=null}
+            catch(e:Exception){patch=null;patchSignature=null;shift=null;detected=null;android.util.Log.w("InterpreterOCR","Preview failed",e)}
             finally{frame.recycle()}
-            delay(300)
+            delay(if(detected.isNullOrEmpty())450 else 180)
         }
     }
-    // Invalidate patches immediately when the scene moves, including while OCR is running.
+    // Follow small hand movements between recognitions, clear once the scene is no longer matched.
     LaunchedEffect(ready,enabled){
         while(ready&&enabled){
-            delay(180)
+            delay(140)
             val signature=patchSignature?:continue
             val frame=view.bitmap?:continue
-            if(!sameFrame(signature,frameSignature(frame))){patch=null;patchSignature=null}
+            val next=if(frame.width==patchWidth&&frame.height==patchHeight)trackFrame(signature,frameSignature(frame)) else null
             frame.recycle()
+            if(next==null||patchEpoch!=geometryEpoch){patch=null;patchSignature=null;shift=null}
+            else shift=next
         }
     }
     Column(modifier){
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black),contentAlignment=Alignment.Center){
-            AndroidView(factory={view},modifier=Modifier.fillMaxSize())
-            patch?.let{Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
+            AndroidView(factory={container},modifier=Modifier.fillMaxSize())
             focus?.let{mark->
                 Canvas(Modifier.fillMaxSize()){
                     val half=29.dp.toPx()

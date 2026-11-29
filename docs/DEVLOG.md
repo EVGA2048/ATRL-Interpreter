@@ -1,5 +1,13 @@
 # Development log
 
+## 0.6.19
+
+- Replace legacy tess-two/3.x recognition with Tesseract4Android 4.9.0 and pinned tessdata_fast 4.1.0 LSTM language data (zh/en/ru). Isolate the new on-device model directory.
+- Use a native overlay ImageView in the camera preview container. Detect text independently of translation, map scaled OCR coordinates back to the preview, and track small translational movements between recognitions. Reject unmatched frames and invalidate on zoom/focus/lens changes.
+- Run online refinement in parallel, reuse boxes on stable frames, and retry empty recognition. Save original first and publish local shutter results before visual API refinement; cloud refinement uses image pixels and OCR region IDs.
+- Remove the persistent explanatory banner, keeping the network disclosure in the mode information and privacy settings.
+- JVM tests validate motion tracking and scene rejection. Camera overlay rendering, OCR accuracy, frame timing and API outputs still need a connected Android device.
+
 ## 0.6.18
 
 - Add device-aware zoom presets, pinch zoom, and rear-camera selection for cameras exposed through CameraX. Logical camera lens handoff remains controlled by the device.

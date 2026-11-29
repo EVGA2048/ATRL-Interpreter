@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.6.18-2859CC?style=flat-square" alt="Version 0.6.18">
+  <img src="https://img.shields.io/badge/version-0.6.19-2859CC?style=flat-square" alt="Version 0.6.19">
   <img src="https://img.shields.io/badge/Android-8.0%2B-536275?style=flat-square" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/ABI-ARM64-82996a?style=flat-square" alt="ARM64">
   <img src="https://img.shields.io/badge/status-development-74747B?style=flat-square" alt="In development">
@@ -103,10 +103,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 04 / Development
 
-当前版本 **0.6.18**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
+当前版本 **0.6.19**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
 
 | 版本 | 主要变化 |
 |:--|:--|
+| 0.6.19 | LSTM OCR、实时覆盖层与运动跟随、异步照片翻译 |
 | 0.6.18 | 相机变焦、可用后置镜头选择及点按对焦 |
 | 0.6.17 | 内置相机、实时覆盖翻译、双图归档与相册导出 |
 | 0.6.16 | 会话照片附件、视觉模型识别与纪要补读 |

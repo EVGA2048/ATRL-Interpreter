@@ -11,7 +11,7 @@ import java.io.File
 
 internal data class PhotoRecognition(val bitmap:Bitmap,val text:String,val confidence:Int)
 internal class PhotoOcr(private val context:Context){
-    private val root=File(context.filesDir,"ocr-3.04")
+    private val root=File(context.filesDir,"ocr-lstm-4.1.0")
     private fun prepare(languages:List<String>){
         val dir=File(root,"tessdata").apply{mkdirs()}
         for(lang in languages){
@@ -52,50 +52,58 @@ internal class PhotoOcr(private val context:Context){
     }
     private var regionApi:TessBaseAPI?=null
     private var regionLanguages=""
-    @Synchronized fun releaseRegions(){regionApi?.end();regionApi=null;regionLanguages=""}
-    @Synchronized fun regions(image:Bitmap,language:String):List<PhotoTextRegion>{
-        val langs=when(language){"zh"->listOf("chi_sim","eng");"ru"->listOf("rus","eng");"en"->listOf("eng");else->listOf("rus","eng","chi_sim")}
+    private fun languages(language:String)=when(language){"zh"->listOf("chi_sim","eng");"ru"->listOf("rus","eng");"en"->listOf("eng");else->listOf("rus","eng","chi_sim")}
+    @Synchronized fun releaseRegions(){regionApi?.recycle();regionApi=null;regionLanguages=""}
+    @Synchronized fun regions(image:Bitmap,language:String,live:Boolean=false):List<PhotoTextRegion>{
+        val langs=languages(language)
         val key=langs.joinToString("+")
         if(regionApi==null||regionLanguages!=key){
             releaseRegions()
             prepare(langs)
             val api=TessBaseAPI()
-            try{check(api.init(root.absolutePath,key,TessBaseAPI.OEM_TESSERACT_ONLY))}catch(e:Throwable){api.end();throw e}
+            try{check(api.init(root.absolutePath,key,TessBaseAPI.OEM_LSTM_ONLY))}catch(e:Throwable){api.recycle();throw e}
             regionApi=api;regionLanguages=key
+            File(context.filesDir,"ocr-3.04").deleteRecursively()
         }
         val api=regionApi!!
-        api.pageSegMode=TessBaseAPI.PageSegMode.PSM_AUTO
-        api.setImage(image)
-        try{
-            api.utF8Text
-            val iterator=api.resultIterator?:return emptyList()
-            val level=TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+        fun read(mode:Int):List<PhotoTextRegion>{
+            api.pageSegMode=mode
+            api.setVariable("user_defined_dpi","160")
+            api.setVariable("preserve_interword_spaces","1")
+            api.setImage(image)
             try{
-                val results=mutableListOf<PhotoTextRegion>()
-                iterator.begin()
-                do{
-                    val text=iterator.getUTF8Text(level)?.trim().orEmpty()
-                    val box=iterator.getBoundingRect(level)
-                    if(box!=null&&box.width()>3&&box.height()>3&&text.any{it.isLetterOrDigit()}){
-                        results.add(PhotoTextRegion(android.graphics.Rect(box),text,iterator.confidence(level)))
-                    }
-                }while(results.size<120&&iterator.next(level))
-                return results
-            }finally{iterator.delete()}
-        }finally{api.clear()}
+                api.utF8Text
+                val iterator=api.resultIterator?:return emptyList()
+                val level=TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+                try{
+                    val results=mutableListOf<PhotoTextRegion>()
+                    iterator.begin()
+                    do{
+                        val text=iterator.getUTF8Text(level)?.trim().orEmpty()
+                        val box=iterator.getBoundingRect(level)
+                        if(box!=null&&box.width()>3&&box.height()>3&&text.any{it.isLetterOrDigit()}){
+                            results.add(PhotoTextRegion(android.graphics.Rect(box),text,iterator.confidence(level)))
+                        }
+                    }while(results.size<120&&iterator.next(level))
+                    return results
+                }finally{iterator.delete()}
+            }finally{api.clear()}
+        }
+        val first=read(if(live)TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT else TessBaseAPI.PageSegMode.PSM_AUTO)
+        return if(first.none{it.confidence>=45f})read(if(live)TessBaseAPI.PageSegMode.PSM_AUTO else TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT).ifEmpty{first} else first
     }
     @Synchronized fun recognize(uri:Uri,language:String):PhotoRecognition{
-        val langs=when(language){"zh"->listOf("chi_sim","eng");"ru"->listOf("rus","eng");"en"->listOf("eng");else->listOf("rus","eng","chi_sim")}
+        val langs=languages(language)
         prepare(langs)
         val image=decode(uri)
         val api=TessBaseAPI()
         try{
-            check(api.init(root.absolutePath,langs.joinToString("+"),TessBaseAPI.OEM_TESSERACT_ONLY)){"无法载入文字识别模型"}
+            check(api.init(root.absolutePath,langs.joinToString("+"),TessBaseAPI.OEM_LSTM_ONLY)){"无法载入文字识别模型"}
             api.pageSegMode=TessBaseAPI.PageSegMode.PSM_AUTO
             api.setImage(image)
             val text=api.utF8Text.orEmpty().trim()
             return PhotoRecognition(image,text,api.meanConfidence())
         }catch(e:Throwable){image.recycle();throw e}
-        finally{api.end()}
+        finally{api.recycle()}
     }
 }

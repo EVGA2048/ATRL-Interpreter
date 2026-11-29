@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
     private var api by mutableStateOf(ApiConfig())
     private var cloud by mutableStateOf(true)
     private val photoWorker=Executors.newSingleThreadExecutor()
+    private val photoVisionWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
+        java.util.concurrent.ArrayBlockingQueue<Runnable>(2))
     private val photoOcr by lazy{PhotoOcr(applicationContext)}
     private val photoAttachments by lazy{PhotoAttachments(applicationContext)}
     private val regionTranslator by lazy{RegionTranslator(photoOcr,engine)}
@@ -570,7 +572,6 @@ class MainActivity : ComponentActivity() {
     }
     private fun capturePhoto(frame:android.graphics.Bitmap){
         if(photoBusy||photoBitmap!=null){frame.recycle();return}
-        // Associate at shutter time, not when the asynchronous translator finishes.
         val sessionId=if(recording)current?.time else null
         photoSessionId=sessionId
         val time=System.currentTimeMillis()
@@ -579,53 +580,79 @@ class MainActivity : ComponentActivity() {
         val context=sessionId?.let{sessionFor(it)?.items?.takeLast(8)}.orEmpty()
         photoBitmap=frame;photoTranslatedBitmap=null;photoShowTranslation=true;photoBusy=true;photoError="";photoSaved=false
         photoWorker.execute{
-            var originalId="";var overlayId=""
-            val result=runCatching{
-                // The original is saved even if OCR or translation fails.
-                originalId=photoAttachments.saveBitmap(frame)
-                val placeholder=photoSegment("","","",target,time,"正在识别…").copy(photoAttachment=originalId)
-                val saved=java.util.concurrent.FutureTask { appendCapturedPhoto(placeholder,sessionId);photoSaved=true }
-                runOnUiThread(saved);saved.get()
-                val regions=runCatching{regionTranslator.analyze(frame,language,target,config,online,true)}.getOrNull()
-                val translated=regions?.let{compositePhoto(frame,it.overlay).also{_->it.overlay.recycle()}}
-                if(translated!=null&&regions.translatedCount>0)overlayId=photoAttachments.saveBitmap(translated)
-                val raw=regions?.source.orEmpty()
-                val overlayTranslation=regions?.translation.orEmpty()
-                val visual=if(online&&visionAvailable(config))runCatching{engine.readPhoto(config,frame,target,context)}.getOrNull() else null
-                val source=visual?.source?.ifBlank{raw}?:raw
-                val translation=visual?.translation?.ifBlank{overlayTranslation}?:overlayTranslation
-                val segment=photoSegment(source,translation,visual?.language?.ifBlank{mixedCode(source,engine.detectText(source))}
-                    ?:mixedCode(source,engine.detectText(source)),target,time,
-                    if(source.isBlank())"未识别到文字" else if(overlayId.isBlank()&&translation.isBlank())"暂无译文" else "",
-                    confidence=regions?.confidence?:-1).copy(photoAttachment=originalId,translatedPhotoAttachment=overlayId,
-                        visionRead=visual!=null,visionNotes=visual?.notes.orEmpty())
-                Triple(segment,translated?.takeIf{overlayId.isNotBlank()},sessionId)
+            val original=runCatching{photoAttachments.saveBitmap(frame)}.getOrNull()
+            if(original==null){
+                runOnUiThread{photoBusy=false;photoError="无法保存照片"}
+                return@execute
             }
-            runOnUiThread{
-                photoBusy=false
-                result.onSuccess{(item,rendered,id)->
-                    photoTranslatedBitmap=rendered
-                    if(rendered==null)photoShowTranslation=false
-                    val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==item.photoAttachment}}
-                    if(session!=null){
-                        val updated=session.copy(items=session.items.map{entry->if(entry.photoAttachment==item.photoAttachment)item else entry},summary="")
-                        persist(updated);if(current?.time==updated.time)current=updated
-                    }else photoAttachments.removeUnused(setOf(item.photoAttachment,item.translatedPhotoAttachment),attachmentIds(sessions))
-                    photoSaved=session!=null
-                    if(item.translatedPhotoAttachment.isBlank())photoError="暂无覆盖译文"
-                }.onFailure{
-                    photoAttachments.removeUnused(setOf(originalId,overlayId),attachmentIds(sessions))
-                    if(originalId.isNotBlank()){
-                        val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==originalId}}
-                        session?.let{saved->
-                            val updated=saved.copy(items=saved.items.map{entry->if(entry.photoAttachment==originalId)entry.copy(error="暂无译文") else entry},summary="")
-                            persist(updated);if(current?.time==updated.time)current=updated
-                        }
-                    }
-                    photoError=if(photoSaved)"暂无覆盖译文" else "无法保存照片。"
+            val placeholder=photoSegment("","","",target,time,"正在识别…").copy(photoAttachment=original)
+            val saved=java.util.concurrent.FutureTask { appendCapturedPhoto(placeholder,sessionId);photoSaved=true }
+            runOnUiThread(saved);saved.get()
+            val regions=runCatching{regionTranslator.analyze(frame,language,target,config,online,false)}.getOrNull()
+            val translated=regions?.let{r->
+                try{if(r.translatedCount>0)compositePhoto(frame,r.overlay) else null}finally{r.overlay.recycle()}
+            }
+            val overlayId=translated?.let{runCatching{photoAttachments.saveBitmap(it)}.getOrNull()}.orEmpty()
+            val raw=regions?.source.orEmpty()
+            val text=regions?.translation.orEmpty()
+            val item=photoSegment(raw,text,mixedCode(raw,engine.detectText(raw)),target,time,
+                if(raw.isBlank())"未识别到文字" else if(overlayId.isBlank())"暂无覆盖译文" else "",
+                confidence=regions?.confidence?:-1).copy(photoAttachment=original,translatedPhotoAttachment=overlayId)
+            val updated=java.util.concurrent.FutureTask {
+                updateCapturedPhoto(item)
+                if(photoBitmap===frame){
+                    photoTranslatedBitmap=translated?.takeIf{overlayId.isNotBlank()}
+                    photoShowTranslation=photoTranslatedBitmap!=null;photoBusy=false
+                    photoError=if(overlayId.isBlank()&&!online)"暂无覆盖译文" else ""
                 }
             }
+            runOnUiThread(updated);updated.get()
+            // Keep network I/O off the shutter and preview workers.
+            if(online){
+                runCatching{photoVisionWorker.execute{
+                    if(!engine.hasInternetConnection())return@execute
+                    val vision=if(visionAvailable(config))runCatching{engine.readPhoto(config,frame,target,context,regions?.regions.orEmpty())}.getOrNull() else null
+                    val lines=regions?.pairs.orEmpty()
+                    val direct=if(vision==null&&lines.isNotEmpty())runCatching{
+                        engine.translatePhotoRegions(config,lines.map{it.region.text},target)
+                    }.getOrNull() else null
+                    val corrected=lines.mapIndexed{i,pair->
+                        pair.copy(translation=(vision?.regionTranslations?.get(i)?:direct?.getOrNull(i))?.takeIf{it.isNotBlank()}?:pair.translation)
+                    }
+                    val enhanced=if((vision?.regionTranslations?.isNotEmpty()==true||direct!=null)&&corrected.any{it.translation.isNotBlank()&&it.translation!=it.region.text}){
+                        runCatching{
+                            val patch=renderPhotoOverlay(frame,corrected)
+                            try{compositePhoto(frame,patch)}finally{patch.recycle()}
+                        }.getOrNull()
+                    }else null
+                    val enhancedId=enhanced?.let{runCatching{photoAttachments.saveBitmap(it)}.getOrNull()}.orEmpty()
+                    val source=vision?.source?.ifBlank{raw}?:raw
+                    val translation=vision?.translation?.ifBlank{text}?:direct?.joinToString("\n")?:text
+                    val revised=item.copy(raw=source,corrected=source,translated=translation,
+                        language=vision?.language?.ifBlank{item.language}?:item.language,
+                        error=if(source.isBlank())"未识别到文字" else if(enhancedId.isBlank()&&overlayId.isBlank())"暂无覆盖译文" else "",
+                        visionRead=vision!=null,visionNotes=vision?.notes.orEmpty(),
+                        translatedPhotoAttachment=enhancedId.ifBlank{overlayId})
+                    runOnUiThread{
+                        val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==original}}
+                        val previous=session?.items?.firstOrNull{it.photoAttachment==original}
+                        if(session!=null&&summaryBusy!=session.time&&previous==item&&cloud&&api==config){
+                            updateCapturedPhoto(revised)
+                            if(enhancedId.isNotBlank())photoAttachments.removeUnused(setOf(overlayId),attachmentIds(sessions))
+                            if(photoBitmap===frame){
+                                if(enhancedId.isNotBlank())photoTranslatedBitmap=enhanced
+                                photoError=if(revised.translatedPhotoAttachment.isBlank())"暂无覆盖译文" else ""
+                            }
+                        }else photoAttachments.removeUnused(setOf(enhancedId),attachmentIds(sessions))
+                    }
+                }}
+            }
         }
+    }
+    private fun updateCapturedPhoto(item:Segment){
+        val session=sessions.firstOrNull{it.items.any{entry->entry.photoAttachment==item.photoAttachment}}?:return
+        val updated=session.copy(items=session.items.map{entry->if(entry.photoAttachment==item.photoAttachment)item else entry},summary="")
+        persist(updated);if(current?.time==updated.time)current=updated
     }
     private fun appendCapturedPhoto(item:Segment,sessionId:Long?){
         val chosen=sessionId?.let{sessionFor(it)}
@@ -659,6 +686,7 @@ class MainActivity : ComponentActivity() {
     @Composable private fun PhotoPage(){
         var sourceMenu by remember{mutableStateOf(false)}
         var targetMenu by remember{mutableStateOf(false)}
+        var privacyNotice by remember{mutableStateOf(false)}
         val frozen=photoBitmap
         val online=cloud&&networkConnected&&api.key.isNotBlank()
         Dialog(onDismissRequest={closePhoto()},properties=DialogProperties(usePlatformDefaultWidth=false,dismissOnBackPress=!photoBusy,dismissOnClickOutside=false)){
@@ -669,7 +697,8 @@ class MainActivity : ComponentActivity() {
                         Text("拍照翻译",fontSize=18.sp,fontWeight=FontWeight.Medium,color=Color.White,modifier=Modifier.weight(1f))
                         if(recording)Text("● 传译",fontSize=12.sp,color=Color(0xFFFF7069))
                         Spacer(Modifier.width(12.dp))
-                        Text(if(online)"联网" else "离线",fontSize=12.sp,color=Color.White.copy(alpha=.75f))
+                        Text(if(online)"联网" else "离线",fontSize=12.sp,color=Color.White.copy(alpha=.75f),
+                            modifier=Modifier.clickable{privacyNotice=true}.padding(6.dp))
                     }
                     if(frozen==null){
                         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -687,7 +716,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if(online)Text("联网时会发送识别文字及拍摄的照片。",fontSize=11.sp,color=Color.White.copy(alpha=.65f),modifier=Modifier.padding(horizontal=20.dp,vertical=4.dp))
                         if(cameraGranted){
                             CameraTranslationPreview(this@MainActivity,regionTranslator,photoLanguage,photoTarget,api,online,!photoBusy,
                                 onCapture={capturePhoto(it)},onError={photoError=it},modifier=Modifier.weight(1f).fillMaxWidth()){
@@ -707,7 +735,7 @@ class MainActivity : ComponentActivity() {
                             if(photoBusy)Surface(color=Color.Black.copy(alpha=.72f),shape=corner){
                                 Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     CircularProgressIndicator(Modifier.size(16.dp),color=Color.White,strokeWidth=2.dp)
-                                    Text("正在翻译…",color=Color.White,fontSize=13.sp)
+                                    Text("识别中…",color=Color.White,fontSize=13.sp)
                                 }
                             }
                         }
@@ -715,7 +743,7 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick={photoShowTranslation=false},enabled=!photoBusy){Text("原图",color=if(!photoShowTranslation)Color.White else Color.LightGray)}
                             TextButton(onClick={photoShowTranslation=true},enabled=!photoBusy&&photoTranslatedBitmap!=null){Text("译文",color=if(photoShowTranslation&&photoTranslatedBitmap!=null)Color.White else Color.Gray)}
                         }
-                        if(photoSaved)Text(if(photoSessionId!=null)"已加入会话" else "已存入记录",fontSize=12.sp,color=Color.White.copy(alpha=.75f),modifier=Modifier.align(Alignment.CenterHorizontally))
+                        if(photoSaved&&photoSessionId!=null)Text("已加入会话",fontSize=12.sp,color=Color.White.copy(alpha=.75f),modifier=Modifier.align(Alignment.CenterHorizontally))
                         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
                             TextButton(onClick={resetPhoto()},enabled=!photoBusy){Text("继续拍摄",color=Color.White)}
                             TextButton(onClick={saveGallery(visible)},enabled=!photoBusy&&!galleryBusy){Text("保存到相册",color=Color.White)}
@@ -726,6 +754,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if(privacyNotice)AlertDialog(onDismissRequest={privacyNotice=false},
+            title={Text(if(online)"网络模式" else "离线模式")},
+            text={Text(if(online)"识别文字及拍摄的照片可能发送至您配置的 API。" else "识别与翻译均在本机完成。")},
+            confirmButton={TextButton(onClick={privacyNotice=false}){Text("完成")}})
     }
     private fun openGalleryPicker(){
         runCatching{pickPhoto.launch("image/*")}.onFailure{photoError="无法打开照片。"}
@@ -1866,7 +1898,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.18")
+                SettingsRow("版本",value="0.6.19")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -1906,6 +1938,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy(){
         connectivityCallback?.let{cb->runCatching{connectivityManager?.unregisterNetworkCallback(cb)}}
         connectivityCallback=null;connectivityManager=null
-        if(isFinishing)stopCapture();super.onDestroy()
+        if(isFinishing){stopCapture();photoVisionWorker.shutdownNow()};super.onDestroy()
     }
 }

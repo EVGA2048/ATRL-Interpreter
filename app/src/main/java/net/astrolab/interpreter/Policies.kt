@@ -382,6 +382,6 @@ internal fun photoSegment(raw:String,translated:String,language:String,target:St
     Segment(original,corrected=raw,translated=translated,language=language,target=target,time=time,startTime=time,error=error,
         manualRevision=if(original==raw)0 else 1,sourceBeforeEdit=original.takeIf{it!=raw},photoInput=true,photoConfidence=confidence)
 
-internal data class VisionReading(val source:String,val translation:String,val notes:String,val language:String)
+internal data class VisionReading(val source:String,val translation:String,val notes:String,val language:String,val regionTranslations:Map<Int,String> = emptyMap())
 internal fun validPhotoAttachment(name:String)=name.length==36&&name.endsWith(".img")&&name.take(32).all{it in "0123456789abcdef"}
 internal fun attachmentIds(sessions:List<Session>)=sessions.flatMap{it.items}.flatMap{listOf(it.photoAttachment,it.translatedPhotoAttachment)}.filter(::validPhotoAttachment).toSet()

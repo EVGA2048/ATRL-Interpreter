@@ -29,6 +29,6 @@ shasum -a 256 -c scripts/models.sha256
 
 mkdir -p app/src/main/assets/ocr
 for lang in eng rus chi_sim; do
-    curl -fL "https://raw.githubusercontent.com/tesseract-ocr/tessdata/3.04.00/$lang.traineddata" -o "app/src/main/assets/ocr/$lang.traineddata"
+    curl -fL "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$lang.traineddata" -o "app/src/main/assets/ocr/$lang.traineddata"
 done
 shasum -a 256 -c scripts/ocr-models.sha256

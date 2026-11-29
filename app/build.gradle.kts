@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 35
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 27
-        versionName = "0.6.18"
+        versionCode = 28
+        versionName = "0.6.19"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -25,7 +25,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.rmtheis:tess-two:9.0.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")

@@ -289,4 +289,20 @@ class PoliciesTest {
         assertEquals("0.6×",cameraZoomLabel(.6f))
         assertEquals("3×",cameraZoomLabel(3f))
     }
+    @Test fun previewMotionTracksSmallTranslationsAndRejectsDifferentScenes(){
+        val w=48;val h=64
+        val random=java.util.Random(2026)
+        val a=IntArray(w*h){random.nextInt(180)+20}
+        val b=IntArray(w*h){i->
+            val x=i%w-2;val y=i/w+3
+            if(x in 0 until w&&y in 0 until h)a[y*w+x]+5 else 120
+        }
+        val tracked=trackFrame(a,b,w,h)
+        assertEquals(2,tracked?.dx)
+        assertEquals(-3,tracked?.dy)
+        assertEquals(0,trackFrame(a,a,w,h)?.dx)
+        assertEquals(0,trackFrame(a,a,w,h)?.dy)
+        assertNull(trackFrame(a,IntArray(w*h){random.nextInt(256)},w,h))
+        assertNull(trackFrame(a,intArrayOf(0),w,h))
+    }
 }
