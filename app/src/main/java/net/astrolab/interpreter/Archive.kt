@@ -28,4 +28,8 @@ class Archive(context: Context) {
     }
     fun cloudEnabled() = prefs.getBoolean("cloud", true)
     fun setCloud(value: Boolean) { prefs.edit().putBoolean("cloud",value).apply() }
+    fun nativeLanguage()=prefs.getString("native_language","zh")?.takeIf{it in setOf("zh","ru","en")}?: "zh"
+    fun setNativeLanguage(value:String){prefs.edit().putString("native_language",value).apply()}
+    fun partnerLanguage()=prefs.getString("partner_language","ru")?.takeIf{it in setOf("zh","ru","en")}?: "ru"
+    fun setPartnerLanguage(value:String){prefs.edit().putString("partner_language",value).apply()}
 }

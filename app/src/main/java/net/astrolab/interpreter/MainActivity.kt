@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
     private var mixedRecognition by mutableStateOf(false)
     private var chineseRecognition by mutableStateOf(false)
     private var invertedTranslation by mutableStateOf(false)
+    private var nativeLanguage by mutableStateOf("zh")
+    private var partnerLanguage by mutableStateOf("ru")
     private var quickDraft by mutableStateOf("")
     private var quickOnlySession:Long?=null
     private val streamingWorker=Executors.newSingleThreadExecutor()
@@ -200,7 +202,8 @@ class MainActivity : ComponentActivity() {
     private var downloading by mutableStateOf(false)
     private var autoSpeak by mutableStateOf(false)
     private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var ttsReady by mutableStateOf(false)
+    private var ttsNotice by mutableStateOf("")
     private var summaryBusy by mutableStateOf<Long?>(null)
     private var summaryErrors by mutableStateOf<Map<Long,String>>(emptyMap())
     private val active = AtomicBoolean(false)
@@ -226,8 +229,22 @@ class MainActivity : ComponentActivity() {
         observeConnectivity()
         archive = Archive(this); settings = ApiSettings(this)
         runCatching { settings.load() }.onSuccess { api = it }.onFailure { message = "API 配置读取失败，请重新保存" }
+        nativeLanguage=archive.nativeLanguage();partnerLanguage=archive.partnerLanguage()
+        if(partnerLanguage==nativeLanguage)partnerLanguage=if(nativeLanguage=="ru")"zh" else "ru"
         terms = archive.terms(); sessions = archive.sessions(); cloud = archive.cloudEnabled(); engine.setCloudAllowed(cloud)
-        tts = TextToSpeech(this) { ttsReady = it == TextToSpeech.SUCCESS }
+        tts = TextToSpeech(this) { status ->
+            runOnUiThread{
+                ttsReady=status==TextToSpeech.SUCCESS
+                if(ttsReady){
+                    tts?.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    tts?.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
+                        override fun onStart(id:String){android.util.Log.d("InterpreterTTS","started")}
+                        override fun onDone(id:String){android.util.Log.d("InterpreterTTS","completed")}
+                        override fun onError(id:String){runOnUiThread{autoSpeak=false;ttsNotice="朗读失败，请检查语音引擎。"}}
+                    })
+                }
+            }
+        }
         setContent {
             val dark = isSystemInDarkTheme()
             val scheme = if(dark) darkColorScheme(primary=Color(0xFF9BB5FF),background=Color(0xFF101113),surface=Color(0xFF1D1E21),surfaceVariant=Color(0xFF2C2D31),onSurface=Color(0xFFF4F4F5),onSurfaceVariant=Color(0xFFADB0B7),outline=Color(0xFF414349))
@@ -235,6 +252,12 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme=scheme,shapes=Shapes(small=corner,medium=corner,large=corner)){
                 Surface(Modifier.fillMaxSize(),color=scheme.background){
                     BalanceMonitor()
+                    if(ttsNotice.isNotBlank())AlertDialog(onDismissRequest={ttsNotice=""},
+                        title={Text("朗读")},
+                        text={Text(ttsNotice)},
+                        confirmButton={TextButton(onClick={ttsNotice="";openSpeechSettings()}){Text("语音设置")}},
+                        dismissButton={TextButton(onClick={ttsNotice=""}){Text("关闭")}})
+
                     if(photoDialog)PhotoPage()
                     photoViewer?.let{key(it){PhotoViewer(it)}}
                     if(balanceDialog)BalanceDetails()
@@ -336,7 +359,7 @@ class MainActivity : ComponentActivity() {
         val scheme=MaterialTheme.colorScheme
         val color=if(invertedTranslation)scheme.primary else scheme.onSurfaceVariant
         IconToggleButton(checked=invertedTranslation,onCheckedChange={invertedTranslation=it},
-            modifier=Modifier.semantics{contentDescription="译文反转 180 度"}){
+            modifier=Modifier.semantics{contentDescription="面对面显示"}){
             Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
                 .background(if(invertedTranslation)scheme.primary.copy(alpha=.12f) else Color.Transparent),
                 contentAlignment=Alignment.Center){
@@ -493,7 +516,7 @@ class MainActivity : ComponentActivity() {
             Text(if(detected.isBlank())"检测语言" else languageName(detected),color=MaterialTheme.colorScheme.primary,fontSize=16.sp,fontWeight=FontWeight.Medium)
             Text("→",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=20.sp)
             Box {
-                TextButton(onClick={expanded=true}){Text((if(direction=="Auto" && detected.isBlank()) "目标语言" else languageName(engine.targetFor(detected,direction)))+" ▾",fontSize=16.sp)}
+                TextButton(onClick={expanded=true}){Text((if(direction=="Auto" && detected.isBlank()) "目标语言" else languageName(if(direction=="Auto")conversationTarget(detected,draft,nativeLanguage,partnerLanguage) else engine.targetFor(detected,direction)))+" ▾",fontSize=16.sp)}
                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
                     labels.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={direction=id;textResult=null;expanded=false})}
                 }
@@ -810,9 +833,9 @@ class MainActivity : ComponentActivity() {
     }
     private fun process(raw:String,config:ApiConfig,online:Boolean,dir:String,speech:Boolean,context:List<Segment>,glossary:List<Term>,source:String=mixedCode(raw,engine.detectText(raw)),onLocal:((Segment)->Unit)?=null):Pair<Segment,List<Term>> {
         val lang=source.ifBlank{engine.detectText(raw)}
-        val target=engine.targetFor(lang,dir)
+        val target=if(dir=="Auto")conversationTarget(lang,raw,nativeLanguage,partnerLanguage) else engine.targetFor(lang,dir)
         val base=Segment(raw,language=lang,target=target)
-        val local=runCatching{engine.offline(raw,lang,target)}
+        val local=runCatching{engine.offline(raw,lang,target,glossary=glossary)}
         if(local.isSuccess)onLocal?.invoke(base.copy(translated=local.getOrThrow()))
         if(online&&config.key.isNotBlank()){
             try{
@@ -888,7 +911,7 @@ class MainActivity : ComponentActivity() {
         val revision=old.manualRevision+1
         val next=if(request.source){
             val lang=asrLanguage(Recognition(value,engine.detectText(value)))
-            val target=old.target.ifBlank{engine.targetFor(lang,"Auto")}
+            val target=old.target.ifBlank{conversationTarget(lang,value,nativeLanguage,partnerLanguage)}
             old.copy(corrected=value,translated="",language=lang,target=target,error="重新翻译中",
                 manualRevision=revision,sourceBeforeEdit=old.sourceBeforeEdit?:request.before,
                 translationBeforeEdit=old.translationBeforeEdit?:old.translated.takeIf{it.isNotBlank()})
@@ -897,7 +920,7 @@ class MainActivity : ComponentActivity() {
         val online=cloud;val config=api;val glossary=terms;val context=s.items.take(request.index)
         editWorker.execute{
             val a=if(online&&config.key.isNotBlank())runCatching{engine.analyze(config,value,context,glossary,next.target,false,next.language)}.getOrNull() else null
-            val translated=a?.translated?:runCatching{engine.offline(value,next.language,next.target)}.getOrDefault("")
+            val translated=a?.translated?:runCatching{engine.offline(value,next.language,next.target,glossary=glossary)}.getOrDefault("")
             val updated=next.copy(translated=translated,scene=a?.scene?:next.scene,error=if(translated.isBlank())"重新翻译失败，点按原文重试" else if(a==null&&online&&config.key.isNotBlank())"本地译文" else "")
             runOnUiThread{replaceSentence(request.session,request.index,revision,updated)}
         }
@@ -909,6 +932,8 @@ class MainActivity : ComponentActivity() {
         val rawColor by animateColorAsState(if(s.typedInput)typedColor else if(done)scheme.onSurface else scheme.onSurfaceVariant,tween(220),label="caption color")
         var showRaw by remember(s.raw){mutableStateOf(false)}
         val corrected=s.corrected.isNotBlank()&&s.corrected!=s.raw
+        val originalRotation=conversationRotation(flipTranslation,s.language,s.corrected.ifBlank{s.raw},nativeLanguage)
+        val translatedRotation=conversationRotation(flipTranslation,s.target,s.translated,nativeLanguage)
         Column(Modifier.fillMaxWidth().padding(vertical=7.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
                 Text(java.text.SimpleDateFormat("HH:mm:ss",Locale.getDefault()).format(java.util.Date(s.startTime)),
@@ -919,11 +944,17 @@ class MainActivity : ComponentActivity() {
                     Text("照片文字",fontSize=10.sp,color=scheme.onSurfaceVariant,fontWeight=FontWeight.Medium)
                     if(s.photoConfidence in 0..59&&s.manualRevision==0)Text("待核对",fontSize=10.sp,color=scheme.onSurfaceVariant)
                 }else if(s.typedInput)Text("键入",fontSize=10.sp,color=typedColor,fontWeight=FontWeight.Medium)
+                if(done&&s.soundEvent.isBlank()&&!s.photoInput){
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.size(32.dp).clickable{speak(s.translated,s.target)}.semantics{contentDescription="朗读译文"},contentAlignment=Alignment.Center){
+                        NavGlyph("speaker",scheme.onSurfaceVariant,Modifier.size(17.dp))
+                    }
+                }
             }
             if(s.soundEvent.isNotBlank()){
-                Text(soundEventText(s.soundEvent),fontSize=14.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant)
+                Text(soundEventText(s.soundEvent),modifier=Modifier.fillMaxWidth().rotate(conversationRotation(flipTranslation,"zh","",nativeLanguage)),fontSize=14.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant)
                 Text(s.translated.ifBlank{localizedSoundEvent(s.soundEvent,s.target.ifBlank{"ru"})},
-                    modifier=Modifier.fillMaxWidth().rotate(if(flipTranslation)180f else 0f),
+                    modifier=Modifier.fillMaxWidth().rotate(translatedRotation),
                     fontSize=14.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant)
                 return@Column
             }
@@ -933,25 +964,22 @@ class MainActivity : ComponentActivity() {
                 Text(if(expanded)"收起照片说明" else "照片说明 ›",fontSize=12.sp,color=scheme.primary,modifier=Modifier.clickable{expanded=!expanded}.padding(vertical=3.dp))
                 if(expanded)SelectionContainer{Text(s.visionNotes,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant)}
             }
-            if(showRaw)SelectionContainer{Text(s.raw,fontSize=16.sp,lineHeight=24.sp,color=rawColor)}
+            if(showRaw)SelectionContainer{Text(s.raw,fontSize=16.sp,lineHeight=24.sp,color=rawColor,modifier=Modifier.fillMaxWidth().rotate(originalRotation))}
             else if(s.corrected.isNotBlank()||s.raw.isNotBlank()){
                 val displayed=s.corrected.ifBlank{s.raw}
-                EditableCaption(displayed,s.sourceBeforeEdit,rawColor,16,24,true){range->
+                EditableCaption(displayed,s.sourceBeforeEdit,rawColor,16,24,true,rotation=originalRotation){range->
                     sentenceEdit=SentenceEdit(sessionId,index,true,displayed,range)
                 }
             }
             AnimatedVisibility(visible=done,enter=fadeIn(tween(220))+expandVertically(tween(180),expandFrom=Alignment.Top)){
-                EditableCaption(s.translated,s.translationBeforeEdit,if(s.typedInput)typedColor else scheme.primary,20,29,false,rotation=if(flipTranslation)180f else 0f){range->
+                EditableCaption(s.translated,s.translationBeforeEdit,if(s.typedInput)typedColor else scheme.primary,20,29,false,rotation=translatedRotation){range->
                     sentenceEdit=SentenceEdit(sessionId,index,false,s.translated,range)
                 }
             }
             if(s.error.isNotBlank())Text(s.error,fontSize=11.sp,color=scheme.onSurfaceVariant)
             if(s.manualRevision>0)Row(verticalAlignment=Alignment.CenterVertically){
                 Text("已修正",fontSize=11.sp,color=scheme.primary)
-                if(s.translated.isNotBlank()){
-                    Spacer(Modifier.width(8.dp))
-                    Text("朗读",fontSize=11.sp,color=scheme.primary,modifier=Modifier.clickable{speak(s.translated,s.target)})
-                }
+
             }
             if(corrected&&showRaw)Text("显示校正文本",fontSize=11.sp,color=scheme.onSurfaceVariant,modifier=Modifier.clickable{showRaw=false})
             else if(corrected)Text("原文",fontSize=11.sp,color=scheme.onSurfaceVariant,modifier=Modifier.clickable{showRaw=true})
@@ -1020,7 +1048,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    @Composable private fun PartialCaption(value:String){
+    @Composable private fun PartialCaption(value:String,language:String){
         var previous by remember{mutableStateOf("")}
         var unchanged by remember{mutableIntStateOf(0)}
         val reveal=remember{Animatable(1f)}
@@ -1036,7 +1064,7 @@ class MainActivity : ComponentActivity() {
             withStyle(SpanStyle(color=color)){append(value.substring(0,prefix))}
             withStyle(SpanStyle(color=color.copy(alpha=.35f+.65f*reveal.value))){append(value.substring(prefix))}
         }
-        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().padding(vertical=5.dp).rotate(conversationRotation(invertedTranslation,language,value,nativeLanguage)),verticalAlignment=Alignment.CenterVertically){
             Text(display,fontSize=16.sp,lineHeight=23.sp,modifier=Modifier.weight(1f,fill=false))
             Spacer(Modifier.width(5.dp))
             ListeningDot()
@@ -1097,7 +1125,7 @@ class MainActivity : ComponentActivity() {
                     }
                     item(key="tail"){
                         if(draft!=null&&draft.text.isNotBlank()){
-                            PartialCaption(draft.text)
+                            PartialCaption(draft.text,draft.language)
                         } else if(items.isEmpty()){
                             Row(Modifier.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
                                 Text(if(recording)"正在聆听…" else "字幕将在这里显示",fontSize=16.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1139,7 +1167,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Surface(onClick={autoSpeak=!autoSpeak},modifier=Modifier.size(54.dp).semantics{contentDescription=if(autoSpeak)"关闭自动朗读" else "开启自动朗读";selected=autoSpeak},shape=RoundedCornerShape(14.dp),color=if(autoSpeak)scheme.primary.copy(alpha=.12f) else scheme.surface){
+                Surface(onClick={if(autoSpeak){autoSpeak=false;tts?.stop()}else if(ttsReady)autoSpeak=true else ttsNotice="系统语音引擎尚不可用。"},modifier=Modifier.size(54.dp).semantics{contentDescription=if(autoSpeak)"关闭自动朗读" else "开启自动朗读";selected=autoSpeak},shape=RoundedCornerShape(14.dp),color=if(autoSpeak)scheme.primary.copy(alpha=.12f) else scheme.surface){
                     Box(contentAlignment=Alignment.Center){NavGlyph("speaker",if(autoSpeak)scheme.primary else scheme.onSurfaceVariant,Modifier.size(23.dp))}
                 }
                 val buttonColor by animateColorAsState(if(recording)Color(0xFFBE3941) else scheme.primary,tween(180),label="capture")
@@ -1436,12 +1464,13 @@ class MainActivity : ComponentActivity() {
         val s=current?.takeIf{it.time==id}?:return
         val pos=s.items.size
         val lang=language.ifBlank{engine.detectText(raw)}
-        val target=engine.targetFor(lang,"Auto")
+        val target=conversationTarget(lang,raw,nativeLanguage,partnerLanguage)
         val base=Segment(raw,language=lang,target=target,time=until,startTime=from,typedInput=typedInput)
         current=s.copy(items=s.items+base,summary="")
         saveCurrent();pending++
+        val localGlossary=terms
         val local=localTranslation.submit<String?>{
-            val translated=runCatching{engine.offline(raw,lang,target)}.getOrNull()?.takeIf{validCloudTranslation(raw,it)}
+            val translated=runCatching{engine.offline(raw,lang,target,glossary=localGlossary)}.getOrNull()?.takeIf{validCloudTranslation(raw,it)}
             if(!translated.isNullOrBlank())runOnUiThread{
                 val existing=current?.takeIf{it.time==id}?.items?.getOrNull(pos)
                 if(existing!=null&&existing.translated.isBlank()&&existing.error.isBlank())
@@ -1812,6 +1841,35 @@ class MainActivity : ComponentActivity() {
         val supported=balanceSupported
         val canQuery=canQueryBalance
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(25.dp)){
+            SettingsSection("对话"){
+                var nativeMenu by remember{mutableStateOf(false)}
+                var partnerMenu by remember{mutableStateOf(false)}
+                Box{
+                    SettingsRow("母语",value=languageName(nativeLanguage),onClick={nativeMenu=true})
+                    DropdownMenu(expanded=nativeMenu,onDismissRequest={nativeMenu=false}){
+                        listOf("zh","ru","en").forEach{code->DropdownMenuItem(text={Text(languageName(code))},onClick={
+                            if(code==partnerLanguage){partnerLanguage=nativeLanguage;archive.setPartnerLanguage(partnerLanguage)}
+                            nativeLanguage=code;archive.setNativeLanguage(code);nativeMenu=false
+                        })}
+                    }
+                }
+                SettingsDivider()
+                Box{
+                    SettingsRow("对话语言",value=languageName(partnerLanguage),onClick={partnerMenu=true})
+                    DropdownMenu(expanded=partnerMenu,onDismissRequest={partnerMenu=false}){
+                        listOf("zh","ru","en").filter{it!=nativeLanguage}.forEach{code->DropdownMenuItem(text={Text(languageName(code))},onClick={
+                            partnerLanguage=code;archive.setPartnerLanguage(code);partnerMenu=false
+                        })}
+                    }
+                }
+            }
+            SettingsSection("朗读"){
+                SettingsRow("语音引擎",value=if(ttsReady)"系统引擎" else "不可用",onClick={openSpeechSettings()})
+                SettingsDivider()
+                SettingsRow("试听中文",onClick={speak("您好，欢迎使用 Interpreter。","zh")})
+                SettingsDivider()
+                SettingsRow("试听俄语",onClick={speak("Здравствуйте! Как ваши дела?","ru")})
+            }
             SettingsSection("网络",footer="启用网络模式可使用云端翻译、会话纪要和术语提取。语音识别不受网络连接影响。"){
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
                     Text("网络模式",fontSize=16.sp,modifier=Modifier.weight(1f))
@@ -1898,7 +1956,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.20")
+                SettingsRow("版本",value="0.6.21")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -1920,20 +1978,33 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun openSpeechSettings(){
+        runCatching{startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS"))}
+            .onFailure{message="请在系统设置中打开文字转语音。"}
+    }
     private fun speak(text:String,language:String="") {
         if(text.isBlank())return
-        if(!ttsReady){message="系统语音合成不可用";return}
+        val code=conversationLanguage(language,text)
+        val locale=when(code){"zh"->Locale.SIMPLIFIED_CHINESE;"en"->Locale.US;"ru"->Locale("ru","RU");else->return}
+        val label=languageName(code)
+        if(!ttsReady){ttsNotice="系统语音引擎尚不可用。请检查文字转语音设置。";autoSpeak=false;return}
         val t=tts?:return
-        val locale=when(language.ifBlank{engine.detectText(text)}){"zh"->Locale.SIMPLIFIED_CHINESE;"en"->Locale.US;else->Locale("ru","RU")}
-        if(!cloud||!engine.hasInternetConnection()){
-            val voice=t.voices?.filter{!it.isNetworkConnectionRequired&&it.locale.language==locale.language}
-                ?.maxByOrNull{(if(it.locale==locale)100000 else 0)+it.quality}
-            if(voice==null||t.setVoice(voice)!=TextToSpeech.SUCCESS){message="请安装本地语音包";return}
-        }else{
-            val r=t.setLanguage(locale)
-            if(r==TextToSpeech.LANG_MISSING_DATA||r==TextToSpeech.LANG_NOT_SUPPORTED){message="系统缺少对应语音包";return}
+        val localOnly=!cloud||!engine.hasInternetConnection()
+        val voices=runCatching{t.voices}.getOrNull().orEmpty().filter{it.locale.language==locale.language&&(!localOnly||!it.isNetworkConnectionRequired)}
+        val voice=voices.maxByOrNull{(if(it.locale==locale)100000 else 0)+it.quality}
+        val supported=if(voice!=null)t.setVoice(voice)==TextToSpeech.SUCCESS else if(!localOnly){
+            t.setLanguage(locale)>=TextToSpeech.LANG_AVAILABLE
+        }else false
+        if(!supported){
+            autoSpeak=false
+            ttsNotice=if(localOnly)"系统未提供可用的离线"+label+"语音。请安装对应语音包或更换语音引擎。" else "当前语音引擎不支持"+label+"。"
+            android.util.Log.w("InterpreterTTS","unavailable language="+code+" local="+localOnly)
+            return
         }
-        t.speak(text,TextToSpeech.QUEUE_ADD,null,System.nanoTime().toString())
+        val id=System.nanoTime().toString()
+        val result=t.speak(text,TextToSpeech.QUEUE_ADD,null,id)
+        android.util.Log.d("InterpreterTTS","speak language="+code+" result="+result)
+        if(result!=TextToSpeech.SUCCESS){autoSpeak=false;ttsNotice="无法开始朗读，请检查语音引擎。"}
     }
     override fun onDestroy(){
         connectivityCallback?.let{cb->runCatching{connectivityManager?.unregisterNetworkCallback(cb)}}

@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.21
+
+- Persist native and partner languages (default Chinese/Russian). Face-to-face mode rotates foreign-language text rather than always rotating translations; apply to partial captions and final text without changing archived content.
+- Keep predominantly Russian sentences with embedded Latin acronyms intact and reuse unambiguous approved whole-phrase glossary matches in offline translation. ML Kit remains the translation backend; direct Chinese/Russian model quality is not yet improved or benchmarked.
+- Add manual per-sentence playback, voice selection, media audio attributes, TTS error callbacks, and Chinese/Russian voice tests in settings. Local mode requires a locally available voice; the connected P30 Pro exposes only the iFlytek system TTS service. Actual voice playback requires device validation.
+
 ## 0.6.20
 
 - Replace fixed light/dark tint rectangles with a locally sampled background, soft texture reconstruction and feathered alpha edges. Use the same rendering for live overlays and exported translated images.

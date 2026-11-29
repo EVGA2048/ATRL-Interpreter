@@ -143,7 +143,10 @@ class Engine(private val context: Context) {
             Tasks.await(translator(source,target).downloadModelIfNeeded(options),120,TimeUnit.SECONDS)
         }
     }
-    fun offline(text:String,source:String,target:String,timeoutSeconds:Long=12L):String {
+    fun offline(text:String,source:String,target:String,timeoutSeconds:Long=12L,glossary:List<Term> = emptyList()):String {
+        val actual=offlineSourceLanguage(source,text)
+        approvedPhraseTranslation(text,actual,target,glossary)?.let{return it}
+        if(actual!=source)return offline(text,actual,target,timeoutSeconds,glossary)
         require(target in listOf("zh","ru","en"))
         if(source.contains('+')){
             val runs=scriptRuns(text)

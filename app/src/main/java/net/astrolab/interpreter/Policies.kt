@@ -385,3 +385,37 @@ internal fun photoSegment(raw:String,translated:String,language:String,target:St
 internal data class VisionReading(val source:String,val translation:String,val notes:String,val language:String,val regionTranslations:Map<Int,String> = emptyMap())
 internal fun validPhotoAttachment(name:String)=name.length==36&&name.endsWith(".img")&&name.take(32).all{it in "0123456789abcdef"}
 internal fun attachmentIds(sessions:List<Session>)=sessions.flatMap{it.items}.flatMap{listOf(it.photoAttachment,it.translatedPhotoAttachment)}.filter(::validPhotoAttachment).toSet()
+
+internal fun conversationLanguage(code:String,text:String):String{
+    if(code in setOf("zh","ru","en"))return code
+    val counts=mapOf("zh" to text.count{it in '\u4e00'..'\u9fff'},
+        "ru" to text.count{it in '\u0400'..'\u052f'},
+        "en" to text.count{it in 'a'..'z'||it in 'A'..'Z'})
+    return counts.entries.maxByOrNull{it.value}?.takeIf{it.value>0}?.key.orEmpty()
+}
+internal fun conversationTarget(source:String,text:String,native:String="zh",partner:String="ru"):String =
+    if(conversationLanguage(source,text)==native)partner else native
+internal fun conversationRotation(enabled:Boolean,language:String,text:String,native:String):Float{
+    val code=conversationLanguage(language,text)
+    return if(enabled&&code.isNotBlank()&&code!=native)180f else 0f
+}
+internal fun offlineSourceLanguage(source:String,text:String):String{
+    if(source !in setOf("en+ru","ru+en"))return source
+    val russian=text.count{it in '\u0400'..'\u052f'}
+    val latin=text.count{it in 'a'..'z'||it in 'A'..'Z'}
+    return if(russian>=4&&russian>=latin*2) "ru" else source
+}
+internal fun approvedPhraseTranslation(text:String,source:String,target:String,terms:List<Term>):String?{
+    fun normalized(value:String)=value.trim().trimEnd('.','。','!','！','?','？').trim()
+        .replace(Regex("\\s+")," ").lowercase(java.util.Locale.ROOT)
+    val input=normalized(text)
+    if(input.isBlank())return null
+    val matches=terms.filter{it.approved}.mapNotNull{term->
+        when{
+            source==term.language&&target=="zh"&&normalized(term.ru)==input->term.zh
+            source=="zh"&&target==term.language&&normalized(term.zh)==input->term.ru
+            else->null
+        }
+    }.filter{it.isNotBlank()}.distinct()
+    return matches.singleOrNull()
+}

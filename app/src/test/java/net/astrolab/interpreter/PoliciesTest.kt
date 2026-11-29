@@ -314,4 +314,17 @@ class PoliciesTest {
         assertEquals(.5f,smoothMask(4f,8f),.001f)
         assertEquals(0f,smoothMask(8f,8f),.001f)
     }
+    @Test fun faceToFaceUsesLanguageRatherThanSourceOrTranslation(){
+        assertEquals(0f,conversationRotation(true,"zh","你好","zh"),0f)
+        assertEquals(180f,conversationRotation(true,"ru","Здравствуйте","zh"),0f)
+        assertEquals(0f,conversationRotation(false,"ru","Здравствуйте","zh"),0f)
+        assertEquals("zh",conversationTarget("ru","Привет"))
+        assertEquals("ru",conversationTarget("zh","你好"))
+        assertEquals("en",conversationTarget("zh","你好","zh","en"))
+        assertEquals("ru",offlineSourceLanguage("en+ru","Система ETCS применяется на железной дороге."))
+        val term=Term("железная дорога","铁路",approved=true)
+        assertEquals("铁路",approvedPhraseTranslation("Железная дорога.","ru","zh",listOf(term)))
+        assertNull(approvedPhraseTranslation("Это железная дорога.","ru","zh",listOf(term)))
+        assertNull(approvedPhraseTranslation("железная дорога","ru","zh",listOf(term.copy(approved=false))))
+    }
 }
