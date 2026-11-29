@@ -23,8 +23,15 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -159,7 +166,72 @@ internal class RegionTranslator(private val ocr:PhotoOcr,private val engine:Engi
     fun close(){ocr.releaseRegions();synchronized(cache){cache.clear()}}
 }
 
-/** Same pixel coordinates for preview patches and exported JPEG. */
+internal fun smoothMask(distance:Float,feather:Float):Float{
+    val t=(1f-distance/feather.coerceAtLeast(1f)).coerceIn(0f,1f)
+    return t*t*(3f-2f*t)
+}
+private fun blendColor(a:Int,b:Int,t:Float):Int{
+    fun c(x:Int,y:Int)= (x+(y-x)*t).toInt().coerceIn(0,255)
+    return AndroidColor.rgb(c(AndroidColor.red(a),AndroidColor.red(b)),c(AndroidColor.green(a),AndroidColor.green(b)),c(AndroidColor.blue(a),AndroidColor.blue(b)))
+}
+private fun medianColor(samples:List<Int>):Int{
+    if(samples.isEmpty())return AndroidColor.WHITE
+    fun median(f:(Int)->Int)=samples.map(f).sorted()[samples.size/2]
+    return AndroidColor.rgb(median(AndroidColor::red),median(AndroidColor::green),median(AndroidColor::blue))
+}
+private fun luminance(c:Int)=(AndroidColor.red(c)*.299f+AndroidColor.green(c)*.587f+AndroidColor.blue(c)*.114f)
+
+/** Reconstruct a softly blurred background from the ink-free strips surrounding the text. */
+private fun softTextBackground(source:Bitmap,core:Rect):Pair<Bitmap,Rect>{
+    val feather=(core.height()*.16f).coerceIn(3f,12f)
+    val pad=kotlin.math.ceil(feather).toInt()
+    val area=Rect(core).apply{inset(-pad,-pad);intersect(0,0,source.width,source.height)}
+    val w=min(192,max(12,area.width()/2));val h=min(48,max(10,area.height()/2))
+    val cols=(core.width()/max(14,core.height())).coerceIn(2,12)
+    fun strip(x:Int,above:Boolean):Int?{
+        val samples=mutableListOf<Int>()
+        val depth=max(3,pad)
+        for(d in 1..depth){
+            val y=if(above)core.top-d else core.bottom+d-1
+            if(y !in 0 until source.height)continue
+            for(dx in -max(2,core.height()/5)..max(2,core.height()/5) step 2){
+                samples.add(source.getPixel((x+dx).coerceIn(0,source.width-1),y))
+            }
+        }
+        return if(samples.isEmpty())null else medianColor(samples)
+    }
+    val top=IntArray(cols);val bottom=IntArray(cols)
+    for(i in 0 until cols){
+        val x=(core.left+(i+.5f)*core.width()/cols).toInt().coerceIn(0,source.width-1)
+        val t=strip(x,true);val b=strip(x,false)
+        val fallback=source.getPixel(x,(core.top-1).coerceIn(0,source.height-1))
+        top[i]=t?:b?:fallback;bottom[i]=b?:t?:fallback
+    }
+    val crop=Bitmap.createBitmap(source,area.left,area.top,area.width(),area.height())
+    val blurred=Bitmap.createScaledBitmap(crop,max(1,area.width()/36),max(1,area.height()/28),true)
+    fun rowColor(colors:IntArray,x:Float):Int{
+        val f=((x-core.left)/core.width()*cols-.5f).coerceIn(0f,(cols-1).toFloat())
+        val lo=f.toInt();val hi=min(cols-1,lo+1)
+        return blendColor(colors[lo],colors[hi],f-lo)
+    }
+    val pixels=IntArray(w*h)
+    for(y in 0 until h)for(x in 0 until w){
+        val px=area.left+(x+.5f)*area.width()/w
+        val py=area.top+(y+.5f)*area.height()/h
+        val dx=max(0f,max(core.left-px,px-core.right))
+        val dy=max(0f,max(core.top-py,py-core.bottom))
+        val alpha=smoothMask(kotlin.math.hypot(dx,dy),feather)
+        val clean=blendColor(rowColor(top,px),rowColor(bottom,px),((py-core.top)/core.height()).coerceIn(0f,1f))
+        val texture=blurred.getPixel((x*blurred.width/w).coerceAtMost(blurred.width-1),(y*blurred.height/h).coerceAtMost(blurred.height-1))
+        val color=blendColor(clean,texture,.10f)
+        pixels[y*w+x]=AndroidColor.argb((255*alpha).toInt(),AndroidColor.red(color),AndroidColor.green(color),AndroidColor.blue(color))
+    }
+    if(blurred!==crop)blurred.recycle()
+    if(crop!==source)crop.recycle()
+    return Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888) to area
+}
+
+/** Use the same feathered, locally colored patches in live and archived images. */
 internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>,onPainted:((Int)->Unit)?=null):Bitmap{
     val overlay=Bitmap.createBitmap(source.width,source.height,Bitmap.Config.ARGB_8888)
     val canvas=BitmapCanvas(overlay)
@@ -168,16 +240,12 @@ internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>,onPa
     for((region,translation) in pairs){
         if(translation.isBlank()||translation.trim()==region.text.trim())continue
         val r=Rect(region.rect)
-        r.inset(-max(2,r.height()/12),-max(2,r.height()/12))
+        r.inset(-max(1,r.height()/14),-max(1,r.height()/14))
         if(!r.intersect(0,0,source.width,source.height)||r.width()<5||r.height()<5)continue
-        val crop=Bitmap.createBitmap(source,r.left,r.top,r.width(),r.height())
-        val reduced=Bitmap.createScaledBitmap(crop,max(1,r.width()/32),max(1,r.height()/24),true)
-        val colors=IntArray(reduced.width*reduced.height)
-        reduced.getPixels(colors,0,reduced.width,0,0,reduced.width,reduced.height)
-        val light=colors.map{(AndroidColor.red(it)*3+AndroidColor.green(it)*6+AndroidColor.blue(it))/10}.average()
-        // Blur the detected original region, then tint enough to hide glyph remnants.
+        val (background,area)=softTextBackground(source,r)
+        val bg=background.getPixel(background.width/2,background.height/2)
         val tp=TextPaint(Paint.ANTI_ALIAS_FLAG).apply{
-            color=if(light>125)AndroidColor.rgb(20,23,26) else AndroidColor.WHITE
+            color=if(luminance(bg)>145f)AndroidColor.rgb(24,27,31) else AndroidColor.rgb(247,247,245)
             typeface=Typeface.create("sans-serif",Typeface.NORMAL)
             textSize=max(8f,r.height()*.82f)
         }
@@ -186,15 +254,9 @@ internal fun renderPhotoOverlay(source:Bitmap,pairs:List<RegionTranslation>,onPa
             .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0f,1f).build()
         var text=layout()
         while(text.height>r.height()-2&&tp.textSize>max(8f,r.height()*.28f)){tp.textSize*=.88f;text=layout()}
-        if(text.height>r.height()-2){if(reduced!==crop)reduced.recycle();if(crop!==source)crop.recycle();continue}
-        canvas.save();canvas.clipRect(r)
-        paint.alpha=255
-        canvas.drawBitmap(reduced,null,r,paint)
-        paint.color=if(light>125)AndroidColor.argb(218,248,248,246) else AndroidColor.argb(225,27,29,31)
-        canvas.drawRect(r,paint)
-        canvas.restore()
-        if(reduced!==crop)reduced.recycle()
-        if(crop!==source)crop.recycle()
+        if(text.height>r.height()-2){background.recycle();continue}
+        canvas.drawBitmap(background,null,area,paint)
+        background.recycle()
         canvas.save();canvas.clipRect(r);canvas.translate(r.left+2f,r.top+max(0f,(r.height()-text.height)/2f));text.draw(canvas);canvas.restore();painted++
     }
     onPainted?.invoke(painted)
@@ -217,6 +279,50 @@ internal fun cameraZoomPresets(minRatio:Float,maxRatio:Float):List<Float>{
 }
 internal fun cameraZoomLabel(ratio:Float):String=
     String.format(java.util.Locale.US,"%.1f",ratio).removeSuffix(".0")+"×"
+internal fun dragCameraZoom(current:Float,deltaPx:Float,pixelsPerDouble:Float,min:Float,max:Float):Float{
+    if(!current.isFinite()||!deltaPx.isFinite()||!pixelsPerDouble.isFinite()||pixelsPerDouble<=0||min<=0||max<min)return current
+    return (current*kotlin.math.exp(-deltaPx/pixelsPerDouble*kotlin.math.ln(2f))).coerceIn(min,max)
+}
+@Composable private fun CameraZoomDial(
+    ratio:Float,minRatio:Float,maxRatio:Float,factor:Float,enabled:Boolean,
+    onDrag:(Float,Float)->Unit,onSet:(Float)->Unit,modifier:Modifier=Modifier
+){
+    val density=LocalDensity.current
+    val pixelsPerDouble=with(density){120.dp.toPx()}
+    val drag=rememberDraggableState{delta->onDrag(delta,pixelsPerDouble)}
+    val value=ratio.coerceIn(minRatio,maxRatio)
+    val blue=Color(0xFF719BFF)
+    Box(modifier.height(64.dp).draggable(drag,Orientation.Horizontal,enabled=enabled)
+        .semantics{
+            contentDescription="相机变焦 "+cameraZoomLabel(value*factor)
+            progressBarRangeInfo=ProgressBarRangeInfo(value,minRatio..maxRatio)
+            setProgress{if(enabled){onSet(it.coerceIn(minRatio,maxRatio));true}else false}
+        },contentAlignment=Alignment.TopCenter){
+        Canvas(Modifier.fillMaxSize()){
+            val radius=size.width*.82f
+            val middle=size.width/2
+            val top=29.dp.toPx()
+            val unit=with(density){120.dp.toPx()}/kotlin.math.ln(2f)
+            val logValue=kotlin.math.ln(value)
+            val step=kotlin.math.ln(2f)/10f
+            val first=kotlin.math.ceil(kotlin.math.ln(minRatio)/step).toInt()
+            val last=kotlin.math.floor(kotlin.math.ln(maxRatio)/step).toInt()
+            for(i in first..last){
+                val offset=(i*step-logValue)*unit
+                if(kotlin.math.abs(offset)>size.width*.49f)continue
+                val angle=offset/radius
+                val x=middle+radius*kotlin.math.sin(angle)
+                val y=top+radius*(1-kotlin.math.cos(angle))
+                val length=if(i%5==0)12.dp.toPx() else 6.dp.toPx()
+                val opacity=(1f-kotlin.math.abs(offset)/(size.width*.55f)).coerceIn(.18f,1f)
+                drawLine(Color.White.copy(alpha=opacity*.65f),Offset(x,y),Offset(x-length*kotlin.math.sin(angle),y+length*kotlin.math.cos(angle)),1.dp.toPx(),StrokeCap.Round)
+            }
+            drawLine(blue,Offset(middle,top-3.dp.toPx()),Offset(middle,top+15.dp.toPx()),2.dp.toPx(),StrokeCap.Round)
+        }
+        Text(cameraZoomLabel(value*factor),fontSize=17.sp,color=blue,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium,
+            modifier=Modifier.padding(top=2.dp))
+    }
+}
 private data class FocusMark(val x:Float,val y:Float,val serial:Int,val state:Int=0)
 private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite()&&it>0f}?:1f
 
@@ -463,9 +569,7 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
         }
         zoom?.let{z->
             val factor=activeCamera?.cameraInfo?.nativeRatio()?:1f
-            val presets=cameraZoomPresets(z.minZoomRatio,z.maxZoomRatio)
-            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
                 if(availableLenses.size>1){
                     Box{
                         TextButton(onClick={lensMenu=true},enabled=enabled){Text("镜头",color=Color.White,fontSize=12.sp)}
@@ -479,16 +583,10 @@ private fun CameraInfo.nativeRatio():Float=intrinsicZoomRatio.takeIf{it.isFinite
                     }
                 }
                 if(z.maxZoomRatio-z.minZoomRatio>.02f){
-                    presets.forEach{ratio->
-                        val selected=kotlin.math.abs(z.zoomRatio-ratio)<.045f
-                        TextButton(onClick={setZoom(ratio)},enabled=ready&&enabled,contentPadding=PaddingValues(horizontal=9.dp,vertical=4.dp)){
-                            Text(cameraZoomLabel(ratio*factor),color=if(selected)Color(0xFF719BFF) else Color.White,fontSize=13.sp)
-                        }
-                    }
-                    if(presets.none{kotlin.math.abs(it-z.zoomRatio)<.045f})
-                        Text(cameraZoomLabel(z.zoomRatio*factor),color=Color(0xFF719BFF),fontSize=12.sp,modifier=Modifier.padding(start=4.dp))
+                    CameraZoomDial(desiredZoom,z.minZoomRatio,z.maxZoomRatio,factor,ready&&enabled,
+                        onDrag={delta,pixels->setZoom(dragCameraZoom(desiredZoom,delta,pixels,z.minZoomRatio,z.maxZoomRatio))},
+                        onSet={setZoom(it)},modifier=Modifier.weight(1f))
                 }
-            }
             }
         }
         controls({

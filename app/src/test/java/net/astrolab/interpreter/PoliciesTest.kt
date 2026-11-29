@@ -305,4 +305,13 @@ class PoliciesTest {
         assertNull(trackFrame(a,IntArray(w*h){random.nextInt(256)},w,h))
         assertNull(trackFrame(a,intArrayOf(0),w,h))
     }
+    @Test fun cameraDialUsesContinuousBoundedZoom(){
+        assertEquals(2f,dragCameraZoom(1f,-120f,120f,.6f,10f),.001f)
+        assertEquals(1f,dragCameraZoom(2f,120f,120f,.6f,10f),.001f)
+        assertEquals(.6f,dragCameraZoom(1f,1000f,120f,.6f,10f),.001f)
+        assertEquals(10f,dragCameraZoom(2f,-1000f,120f,.6f,10f),.001f)
+        assertEquals(1f,smoothMask(0f,8f),.001f)
+        assertEquals(.5f,smoothMask(4f,8f),.001f)
+        assertEquals(0f,smoothMask(8f,8f),.001f)
+    }
 }

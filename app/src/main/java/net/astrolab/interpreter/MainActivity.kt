@@ -1898,7 +1898,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.19")
+                SettingsRow("版本",value="0.6.20")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,

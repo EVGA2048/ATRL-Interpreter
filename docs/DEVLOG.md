@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.20
+
+- Replace fixed light/dark tint rectangles with a locally sampled background, soft texture reconstruction and feathered alpha edges. Use the same rendering for live overlays and exported translated images.
+- Replace discrete zoom buttons with an interactive curved logarithmic zoom dial, current magnification and a cobalt index. Retain pinch zoom, tap focus and the optional lens menu.
+- Verify zoom clamping and feather falloff in JVM tests. Actual appearance and gesture response require device testing.
+
 ## 0.6.19
 
 - Replace legacy tess-two/3.x recognition with Tesseract4Android 4.9.0 and pinned tessdata_fast 4.1.0 LSTM language data (zh/en/ru). Isolate the new on-device model directory.
