@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.26
+
+- Refine Input layout and concise status text; remove decorative status indicators. Expand connection details only on request.
+- Display authenticated receiver name, device model and local/target IP labels. Exchange optional bounded device names over the existing pinned TLS channel. Maintain backward compatibility with older receivers.
+- Companion macOS and Windows 0.1.3 builds available. Device-level input and BLE are not verified.
+
 ## 0.6.25
 
 - Move remote input into the main five-tab navigation as 输入 (Input), with a custom keyboard glyph and no temporary text-page button.

@@ -20,7 +20,7 @@ internal fun isPrivateInputHost(host:String):Boolean{
     val p=parts.map{it.toInt()}
     return p.all{it in 0..255}&&(p[0]==10||p[0]==172&&p[1] in 16..31||p[0]==192&&p[1]==168||p[0]==169&&p[1]==254)
 }
-internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:String,val key:String,val authenticated:Boolean=false,val service:String=""){
+internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:String,val key:String,val authenticated:Boolean=false,val service:String="",val deviceNames:Boolean=false,val deviceName:String="",val localAddress:String=""){
     override fun toString()="InputPairing(redacted)"
     companion object{
         fun parse(value:String):InputPairing{
@@ -37,30 +37,42 @@ internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:Str
             require(pin.matches(Regex("[0-9a-f]{64}"))&&key.matches(Regex("[0-9a-f]{64}")))
             val service=json.optString("service")
             require(service.isEmpty()||service=="IT-"+pin.take(20))
-            return InputPairing(hosts,port,pin,key,service=service)
+            return InputPairing(hosts,port,pin,key,service=service,deviceNames=json.optBoolean("deviceNames"))
         }
     }
 }
 
+internal fun safeInputDeviceName(value:String)=value.filterNot{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'}.trim().take(48)
+internal fun inputDeviceName()=safeInputDeviceName(Build.MODEL).ifBlank{"Android"}
+internal data class InputStatus(val pair:InputPairing,val armed:Boolean)
+internal data class InputResult(val pair:InputPairing,val accepted:Boolean)
 internal object RemoteInputClient{
+    private fun named(pair:InputPairing,reply:JSONObject):InputPairing {
+        val name=safeInputDeviceName(reply.optString("device"))
+        return pair.copy(deviceName=name.ifBlank{pair.deviceName},deviceNames=pair.deviceNames||name.isNotEmpty(),
+            localAddress=reply.optString("_localAddress").takeIf(::isPrivateInputHost).orEmpty())
+    }
     fun pair(bootstrap:InputPairing,host:String):InputPairing{
         require(!bootstrap.authenticated)
         val reply=exchange(bootstrap,host,"pair",null)
         check(reply.getBoolean("ok"))
         val key=reply.getString("key")
         require(key.matches(Regex("[0-9a-f]{64}"))&&key!=bootstrap.key)
-        return bootstrap.copy(key=key,authenticated=true)
+        return named(bootstrap.copy(key=key,authenticated=true),reply)
     }
-    fun status(pair:InputPairing,host:String):Boolean{
+    fun status(pair:InputPairing,host:String):Boolean=statusInfo(pair,host).armed
+    fun statusInfo(pair:InputPairing,host:String):InputStatus{
         require(pair.authenticated)
         val response=exchange(pair,host,"status",null)
         check(response.getBoolean("ok"))
-        return response.getBoolean("armed")
+        return InputStatus(named(pair,response),response.getBoolean("armed"))
     }
-    fun push(pair:InputPairing,host:String,text:String):Boolean{
+    fun push(pair:InputPairing,host:String,text:String):Boolean=pushInfo(pair,host,text).accepted
+    fun pushInfo(pair:InputPairing,host:String,text:String):InputResult{
         require(pair.authenticated)
         require(text.isNotBlank()&&text.toByteArray(Charsets.UTF_8).size<=4096&&text.none{it.code<32||it.code in 127..159||it=='\u2028'||it=='\u2029'})
-        return exchange(pair,host,"input",text).getBoolean("ok")
+        val reply=exchange(pair,host,"input",text)
+        return InputResult(named(pair,reply),reply.getBoolean("ok"))
     }
     private fun exchange(pair:InputPairing,host:String,op:String,text:String?):JSONObject{
         check(Build.VERSION.SDK_INT>=29){"Android 10 or newer is required"}
@@ -80,6 +92,7 @@ internal object RemoteInputClient{
         val id=UUID.randomUUID().toString()
         val request=JSONObject().put("v",1).put("id",id).put("key",pair.key).put("op",op)
         if(text!=null)request.put("text",text)
+        if(pair.deviceNames)request.put("device",inputDeviceName())
         val body=request.toString().toByteArray(Charsets.UTF_8)
         require(body.size in 1..8192)
         Socket().use{raw->
@@ -96,6 +109,7 @@ internal object RemoteInputClient{
                 val response=ByteArray(n);input.readFully(response)
                 val reply=JSONObject(String(response,Charsets.UTF_8))
                 check(reply.getString("id")==id)
+                reply.put("_localAddress",s.localAddress.hostAddress.orEmpty())
                 return reply
             }
         }
@@ -119,7 +133,7 @@ internal class InputPairStore(context:android.content.Context){
         require(pair.authenticated&&host in pair.hosts)
         val data=JSONObject().put("v",1).put("hosts",org.json.JSONArray(pair.hosts))
             .put("port",pair.port).put("pin",pair.pin).put("key",pair.key)
-            .put("service",pair.service).put("host",host).toString().toByteArray(Charsets.UTF_8)
+            .put("service",pair.service).put("deviceNames",pair.deviceNames).put("deviceName",pair.deviceName).put("host",host).toString().toByteArray(Charsets.UTF_8)
         val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,key())
         val encoded=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)
@@ -134,7 +148,7 @@ internal class InputPairStore(context:android.content.Context){
         cipher.init(javax.crypto.Cipher.DECRYPT_MODE,key(),javax.crypto.spec.GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)))
         val plain=cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP))
         val json=JSONObject(String(plain,Charsets.UTF_8))
-        val pair=InputPairing.parse("IT1:"+Base64.encodeToString(plain,Base64.NO_WRAP)).copy(authenticated=true)
+        val pair=InputPairing.parse("IT1:"+Base64.encodeToString(plain,Base64.NO_WRAP)).copy(authenticated=true,deviceName=safeInputDeviceName(json.optString("deviceName")))
         return pair to json.optString("host").takeIf{it in pair.hosts}.orEmpty().ifBlank{pair.hosts.first()}
     }
     fun forget(){
