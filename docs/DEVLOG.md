@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.23
+
+- Dedicated remote-input page: translate to Russian, edit the result, and explicitly push to Interpreter Tools on the local network.
+- Mandatory initial QR pairing, TLS 1.3 certificate pinning, one-time bootstrap key, fresh in-memory session credential and unilateral local forget. No automatic retries or keyboard shortcuts. Remote input requires Android 10+; ordinary translation remains compatible with the existing minimum SDK.
+- Desktop prototype in the private AstroLink repository. macOS loopback pairing and revocation verified; Android device camera, actual text insertion and Windows build remain unverified. No BLE support yet.
+
 ## 0.6.22
 
 - Center the zoom dial independently of other controls. Move lens selection to the bottom-right circle, symmetric with the gallery thumbnail.

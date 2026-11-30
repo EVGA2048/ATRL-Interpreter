@@ -16,3 +16,5 @@ See ../MODELS.md for pinned model artifacts and checksums. Interpreter's own sou
 
 - Tesseract4Android 4.9.0 and tessdata_fast 4.1.0: Apache-2.0; see Tesseract-OCR.txt.
 - Optional local TTS packs are not bundled in the APK; see Offline-TTS.txt.
+
+- ZXing Core 3.5.3 (QR decoding): Apache-2.0, see Apache-2.0.txt.

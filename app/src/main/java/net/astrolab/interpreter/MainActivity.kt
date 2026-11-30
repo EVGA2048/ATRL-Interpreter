@@ -282,22 +282,22 @@ class MainActivity : ComponentActivity() {
                         }
                         Column(Modifier.align(Alignment.TopCenter).widthIn(max=920.dp).fillMaxSize()){
                             Row(Modifier.fillMaxWidth().padding(start=20.dp,end=12.dp,top=5.dp,bottom=8.dp).heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
-                                if(page=="settings"||page=="detail") TextButton(onClick={navigate(if(page=="detail")"notes" else previousPage)},contentPadding=PaddingValues(end=12.dp)){Text("‹ 返回",fontSize=16.sp)}
-                                Text(when(page){"text"->"翻译";"live"->"传译";"notes"->"记录";"terms"->"词库";"settings"->"设置";else->"会话"},fontSize=if(page=="detail"||page=="settings")23.sp else 32.sp,letterSpacing=(-.8).sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                                if(page in listOf("settings","detail","remote")) TextButton(onClick={navigate(if(page=="detail")"notes" else previousPage)},contentPadding=PaddingValues(end=12.dp)){Text("‹ 返回",fontSize=16.sp)}
+                                Text(when(page){"text"->"翻译";"live"->"传译";"notes"->"记录";"terms"->"词库";"settings"->"设置";"remote"->"远程输入";else->"会话"},fontSize=if(page in listOf("detail","settings","remote"))23.sp else 32.sp,letterSpacing=(-.8).sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                                 if(page=="live")TranslationFlipToggle()
                                 if(cloud&&balanceSupported&&lowApiBalance(balance)&&page in listOf("text","live","notes","terms"))BalanceWarningIcon()
-                                if(page=="text"||page=="live")ModeIndicator()
-                                if(page!="settings"&&page!="detail")IconButton(onClick={previousPage=page;navigate("settings")}){NavGlyph("settings",scheme.onSurface,Modifier.size(24.dp))}
+                                if(page in listOf("text","live","remote"))ModeIndicator()
+                                if(page !in listOf("settings","detail","remote"))IconButton(onClick={previousPage=page;navigate("settings")}){NavGlyph("settings",scheme.onSurface,Modifier.size(24.dp))}
                             }
                             key(page){
                                 if(page=="live") {
                                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=if(wide)32.dp else 16.dp)){LivePage()}
                                 } else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=if(wide)32.dp else 16.dp).padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                                     if(message.isNotBlank())Text(message,color=scheme.primary,fontSize=13.sp)
-                                    when(page){"text"->TextPage();"notes"->NotesPage();"terms"->TermsPage();"detail"->DetailPage();"settings"->SettingsPage()}
+                                    when(page){"text"->TextPage();"notes"->NotesPage();"terms"->TermsPage();"detail"->DetailPage();"settings"->SettingsPage();"remote"->RemoteInputPage()}
                                 }
                             }
-                            if(page!="settings"&&page!="detail"){
+                            if(page !in listOf("settings","detail","remote")){
                                 HorizontalDivider(color=scheme.outline.copy(alpha=.6f))
                                 Row(Modifier.fillMaxWidth().background(scheme.surface).padding(horizontal=8.dp,vertical=3.dp)){
                                     for((id,label) in listOf("text" to "翻译","live" to "传译","notes" to "记录","terms" to "词库")){
@@ -554,6 +554,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        TextButton(onClick={focus.clearFocus();keyboard?.hide();previousPage="text";navigate("remote")},modifier=Modifier.fillMaxWidth()){Text("远程输入")}
         AnimatedVisibility(textResult!=null,enter=fadeIn(tween(200))+expandVertically(tween(220),expandFrom=Alignment.Top)){
             textResult?.let{s->
                 Surface(shape=RoundedCornerShape(18.dp),color=scheme.surface,modifier=Modifier.fillMaxWidth()){
@@ -568,6 +569,95 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(4.dp))
                     }
                 }
+            }
+        }
+    }
+    private var remotePair by mutableStateOf<InputPairing?>(null)
+    private var remoteScanner by mutableStateOf(false)
+    private val remoteCameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        remoteScanner=granted
+        if(!granted)remoteStatus="未授予相机权限，可粘贴配对信息。"
+    }
+    private var remoteHost by mutableStateOf("")
+    private var remoteSource by mutableStateOf("")
+    private var remoteTranslation by mutableStateOf("")
+    private var remoteStatus by mutableStateOf("")
+    private var remoteBusy by mutableStateOf(false)
+    private val remoteWorker=Executors.newSingleThreadExecutor()
+    @Composable private fun RemoteInputPage(){
+        val scheme=MaterialTheme.colorScheme
+        var pairingText by remember{mutableStateOf("")}
+        var menu by remember{mutableStateOf(false)}
+        val focus=LocalFocusManager.current
+        val pair=remotePair
+        if(remoteScanner)PairingScanner(this,onResult={
+            remotePair=it;remoteHost=it.hosts.first();remoteScanner=false;remoteStatus="请选择地址并完成配对"
+        },onClose={remoteScanner=false})
+        Surface(shape=RoundedCornerShape(16.dp),color=scheme.surface,modifier=Modifier.fillMaxWidth()){
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                if(pair==null){
+                    Text("连接 Interpreter Tools",fontSize=17.sp,fontWeight=FontWeight.Medium)
+                    Button(onClick={
+                        if(androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)remoteScanner=true
+                        else remoteCameraPermission.launch(Manifest.permission.CAMERA)
+                    },modifier=Modifier.fillMaxWidth()){Text("扫描配对二维码")}
+                    OutlinedTextField(pairingText,{pairingText=it.take(4096)},label={Text("配对信息")},modifier=Modifier.fillMaxWidth(),singleLine=true,
+                        visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    Button(onClick={
+                        runCatching{InputPairing.parse(pairingText)}.onSuccess{remotePair=it;remoteHost=it.hosts.first();pairingText="";remoteStatus="请选择地址并完成配对";focus.clearFocus()}.onFailure{remoteStatus="配对信息无效"}
+                    },enabled=pairingText.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("载入配对信息")}
+                }else{
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Box(Modifier.weight(1f)){
+                            TextButton(onClick={menu=true},enabled=!remoteBusy){Text(remoteHost+":"+pair.port)}
+                            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                                pair.hosts.forEach{host->DropdownMenuItem(text={Text(host)},onClick={remoteHost=host;menu=false})}
+                            }
+                        }
+                        TextButton(onClick={remotePair=null;remoteHost="";remoteStatus="已忘记配对"},enabled=!remoteBusy){Text(if(pair.authenticated)"忘记配对" else "取消")}
+                    }
+                    if(!pair.authenticated){
+                        Button(onClick={
+                            val h=remoteHost
+                            remoteBusy=true;remoteStatus="正在配对"
+                            remoteWorker.execute{
+                                val result=runCatching{RemoteInputClient.pair(pair,h)}
+                                runOnUiThread{
+                                    remoteBusy=false
+                                    result.onSuccess{remotePair=it;remoteStatus="已配对"}.onFailure{
+                                        remoteStatus="配对失败。请选择正确地址；若二维码已失效，请在电脑重新开启接收。"
+                                    }
+                                }
+                            }
+                        },enabled=!remoteBusy,modifier=Modifier.fillMaxWidth()){Text("完成配对")}
+                    }else Text("已配对",fontSize=13.sp,color=scheme.primary)
+                }
+            }
+        }
+        Surface(shape=RoundedCornerShape(16.dp),color=scheme.surface,modifier=Modifier.fillMaxWidth()){
+            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                OutlinedTextField(remoteSource,{remoteSource=it.take(2000);remoteTranslation=""},label={Text("原文")},modifier=Modifier.fillMaxWidth(),minLines=3,enabled=!remoteBusy)
+                Button(onClick={
+                    val raw=remoteSource.trim();val config=api;val online=cloud;val glossary=terms
+                    remoteBusy=true;remoteStatus="";remoteTranslation="";focus.clearFocus()
+                    remoteWorker.execute{
+                        val result=runCatching{process(raw,config,online,"Russian",false,emptyList(),glossary).first}
+                        runOnUiThread{remoteBusy=false;result.onSuccess{remoteTranslation=it.translated;remoteStatus=it.error}.onFailure{remoteStatus="翻译失败"}}
+                    }
+                },enabled=remoteSource.isNotBlank()&&!remoteBusy,modifier=Modifier.fillMaxWidth()){Text("翻译为俄语")}
+                OutlinedTextField(remoteTranslation,{remoteTranslation=it.take(4096)},label={Text("俄语译文")},modifier=Modifier.fillMaxWidth(),minLines=3,enabled=!remoteBusy)
+                Button(onClick={
+                    val p=remotePair?:return@Button;val h=remoteHost;val text=remoteTranslation.trim()
+                    remoteBusy=true;remoteStatus="正在推送";focus.clearFocus()
+                    remoteWorker.execute{
+                        val result=runCatching{RemoteInputClient.push(p,h,text)}
+                        runOnUiThread{
+                            remoteBusy=false
+                            remoteStatus=result.fold({if(it)"已推送" else "电脑拒绝输入，请允许一次输入并检查光标位置"},{"未收到成功确认，请检查电脑。不要直接重复推送。"})
+                        }
+                    }
+                },enabled=pair?.authenticated==true&&remoteTranslation.isNotBlank()&&!remoteBusy,modifier=Modifier.fillMaxWidth()){Text("推送")}
+                if(remoteStatus.isNotBlank())Text(remoteStatus,color=scheme.onSurfaceVariant,fontSize=13.sp)
             }
         }
     }
@@ -1965,7 +2055,7 @@ class MainActivity : ComponentActivity() {
                     Text(modelStatus,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant,modifier=Modifier.padding(horizontal=16.dp,vertical=12.dp))
                 }
             }
-            SettingsSection("隐私",footer="联网翻译会向您配置的服务发送文字及相关上下文。拍照翻译及生成纪要时，也可能发送相关照片。纯本地模式下，会话内容仅在此设备上处理。"){
+            SettingsSection("隐私",footer="联网翻译会向您配置的服务发送文字及相关上下文。拍照翻译及生成纪要时，也可能发送相关照片。纯本地模式下，会话内容仅在此设备上处理；远程输入会在您明确推送时将译文发送到配对电脑。"){
                 SettingsRow("会话记录",value="本机存储")
                 SettingsDivider()
                 SettingsRow("录音",value="不保存")
@@ -1973,7 +2063,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.22")
+                SettingsRow("版本",value="0.6.23")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
