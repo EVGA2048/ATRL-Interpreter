@@ -1,5 +1,12 @@
 # Development log
 
+## 0.6.25
+
+- Move remote input into the main five-tab navigation as 输入 (Input), with a custom keyboard glyph and no temporary text-page button.
+- Redesign the connection card and editable source/translation surface. Scan initiates authenticated pairing automatically, with retry and manual address options if necessary.
+- Separate connection status from translation and delivery feedback. Explain why push is unavailable; no relaxation of mandatory pairing, certificate pinning or receiver authorization.
+- Companion macOS UI updated to Interpreter Tools 0.1.2. Windows remains 0.1.1. Actual text insertion and BLE remain unverified.
+
 ## 0.6.24
 
 - Remember authenticated remote-input peers in AES-GCM encrypted storage backed by Android Keystore.

@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 35
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 33
-        versionName = "0.6.24"
+        versionCode = 34
+        versionName = "0.6.25"
     }
     buildFeatures { compose = true }
     sourceSets.getByName("main").assets.srcDir(rootProject.file("docs/licenses"))
