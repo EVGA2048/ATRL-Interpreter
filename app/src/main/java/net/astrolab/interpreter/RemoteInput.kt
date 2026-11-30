@@ -111,7 +111,7 @@ internal object RemoteInputClient{
                 if(!MessageDigest.isEqual(expected,actual))throw java.security.cert.CertificateException("Pairing fingerprint mismatch")
             }
         }
-        val context=SSLContext.getInstance("TLSv1.3").apply{init(null,arrayOf(trust),null)}
+        val context=SSLContext.getInstance("TLS").apply{init(null,arrayOf(trust),null)}
         val id=UUID.randomUUID().toString()
         val request=JSONObject().put("v",1).put("id",id).put("key",pair.key).put("op",op)
         if(text!=null)request.put("text",text)
@@ -124,10 +124,10 @@ internal object RemoteInputClient{
             stage=InputFailureStage.TLS
             raw.soTimeout=8000
             (context.socketFactory.createSocket(raw,host,pair.port,true) as SSLSocket).use{s->
-                s.enabledProtocols=arrayOf("TLSv1.3")
+                s.enabledProtocols=arrayOf("TLSv1.3","TLSv1.2")
                 s.sslParameters=s.sslParameters.apply{applicationProtocols=arrayOf("interpreter-input/1")}
                 s.startHandshake()
-                check(s.applicationProtocol=="interpreter-input/1")
+                check(s.session.protocol in setOf("TLSv1.3","TLSv1.2") && s.applicationProtocol=="interpreter-input/1")
                 stage=InputFailureStage.RESPONSE
                 val out=DataOutputStream(s.outputStream);out.writeInt(body.size);out.write(body);out.flush()
                 val input=DataInputStream(s.inputStream);val n=input.readInt()

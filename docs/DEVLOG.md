@@ -1,5 +1,9 @@
 # Development log
 
+## 0.6.29
+
+- Negotiate TLS 1.2 or 1.3 for the desktop input profile, including Windows 10 Schannel. Certificate fingerprint validation and required ALPN remain unchanged. No unencrypted fallback.
+
 ## 0.6.28
 
 - Distinguish TCP connection failures, TLS authentication failures and invalid receiver responses, including the attempted address.
