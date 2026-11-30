@@ -54,6 +54,21 @@ internal fun inputErrorMessage(code:String):String=when(code){
     "AX_WRITE_FAILED"->"系统文本插入失败"
     else->"输入未授权或请求已被拒绝"
 }
+internal enum class InputFailureStage { TCP, TLS, RESPONSE }
+internal class InputConnectionFailure(val stage:InputFailureStage,val address:String,val port:Int,cause:Exception):java.io.IOException("Remote input connection failed",cause)
+internal fun inputConnectionMessage(error:Throwable):String{
+    if(error !is InputConnectionFailure)return "配对或连接处理失败"
+    val address=error.address+":"+error.port
+    return when(error.stage){
+        InputFailureStage.TCP -> "TCP 连接失败（"+address+"）"+when(error.cause){
+            is java.net.SocketTimeoutException -> "：连接超时"
+            is java.net.ConnectException -> "：端口不可达或连接被拒绝"
+            else -> "：网络不可达"
+        }
+        InputFailureStage.TLS -> "TLS 认证失败（"+address+"）：检查证书、系统时间及接收端 TLS 支持"
+        InputFailureStage.RESPONSE -> "接收端未返回有效响应（"+address+"）"
+    }
+}
 internal object RemoteInputClient{
     private fun named(pair:InputPairing,reply:JSONObject):InputPairing {
         val name=safeInputDeviceName(reply.optString("device"))
@@ -103,14 +118,17 @@ internal object RemoteInputClient{
         if(pair.deviceNames)request.put("device",inputDeviceName())
         val body=request.toString().toByteArray(Charsets.UTF_8)
         require(body.size in 1..8192)
-        Socket().use{raw->
+        var stage=InputFailureStage.TCP
+        try { Socket().use{raw->
             raw.connect(InetSocketAddress(host,pair.port),4000)
+            stage=InputFailureStage.TLS
             raw.soTimeout=8000
             (context.socketFactory.createSocket(raw,host,pair.port,true) as SSLSocket).use{s->
                 s.enabledProtocols=arrayOf("TLSv1.3")
                 s.sslParameters=s.sslParameters.apply{applicationProtocols=arrayOf("interpreter-input/1")}
                 s.startHandshake()
                 check(s.applicationProtocol=="interpreter-input/1")
+                stage=InputFailureStage.RESPONSE
                 val out=DataOutputStream(s.outputStream);out.writeInt(body.size);out.write(body);out.flush()
                 val input=DataInputStream(s.inputStream);val n=input.readInt()
                 check(n in 1..8192)
@@ -120,7 +138,7 @@ internal object RemoteInputClient{
                 reply.put("_localAddress",s.localAddress.hostAddress.orEmpty())
                 return reply
             }
-        }
+        } }catch(e:Exception){throw InputConnectionFailure(stage,host,pair.port,e)}
     }
 }
 

@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.28
+
+- Distinguish TCP connection failures, TLS authentication failures and invalid receiver responses, including the attempted address.
+- Initial pairing tries up to four advertised routes only when TCP connection fails before TLS. Explicit manual address selection remains authoritative. No replay after TLS starts or after a possible input dispatch.
+- Android build and existing JVM tests pass. Windows runtime failure remains undiagnosed; no phone was attached to ADB.
+
 ## 0.6.27
 
 - Pairing scanner: larger preview, preferred 1280x960 analysis resolution, tap AF/AE with auto-cancel, reused luminance buffers, full/center crop and alternate threshold/inversion QR decoding.

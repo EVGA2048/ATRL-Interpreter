@@ -617,14 +617,30 @@ class MainActivity : ComponentActivity() {
         remoteWorker.execute{
             val result=runCatching{
                 val (candidate,address)=(if(manual)null else InputDiscovery.resolve(applicationContext,pair))?: (pair to host)
-                val verified=RemoteInputClient.pair(candidate,address)
-                remotePairStore.save(verified,address)
-                verified to address
+                // Retry alternative advertised addresses only if TCP never connected.
+                // Once a TLS connection starts, do not replay a pairing request.
+                val routes=if(manual)listOf(address) else (listOf(address)+candidate.hosts).distinct().take(4)
+                var verified:InputPairing?=null
+                var connectedHost=address
+                var lastFailure:InputConnectionFailure?=null
+                for(host in routes){
+                    try{
+                        verified=RemoteInputClient.pair(candidate,host)
+                        connectedHost=host
+                        break
+                    }catch(e:InputConnectionFailure){
+                        if(e.stage!=InputFailureStage.TCP)throw e
+                        lastFailure=e
+                    }
+                }
+                val authenticated=verified?:throw (lastFailure?:IllegalStateException("No route"))
+                remotePairStore.save(authenticated,connectedHost)
+                authenticated to connectedHost
             }
             runOnUiThread{
                 remoteBusy=false;remoteOperation=""
                 result.onSuccess{remotePair=it.first;remoteHost=it.second;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime();remoteConnectionStatus="配对成功"}
-                    .onFailure{remoteConnectionStatus="配对失败：接收服务不可用或认证未通过"}
+                    .onFailure{remoteConnectionStatus=inputConnectionMessage(it)}
             }
         }
     }
@@ -649,7 +665,7 @@ class MainActivity : ComponentActivity() {
                 result.onSuccess{
                     remotePair=it.first;remoteHost=it.second;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime()
                     remoteConnectionStatus=if(it.third)"已连接，输入已授权" else "已连接，输入未授权"
-                }.onFailure{remoteConnectionStatus="连接失败：接收服务不可用或认证未通过"}
+                }.onFailure{remoteConnectionStatus=inputConnectionMessage(it)}
             }
         }
     }
@@ -811,7 +827,7 @@ class MainActivity : ComponentActivity() {
                                 val (delivery,candidate,host)=it.first
                                 remotePair=candidate;remoteHost=host;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime()
                                 (if(delivery.accepted)"已推送" else inputErrorMessage(delivery.error))+(if(it.second)"" else "；地址保存失败")
-                            },{remoteVerifiedAt=0;"传输结果未确认"})
+                            },{remoteVerifiedAt=0;if(it is InputConnectionFailure && it.stage!=InputFailureStage.RESPONSE)inputConnectionMessage(it) else "传输结果未确认"})
                         }
                     }
                 },enabled=pushReady,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().height(48.dp)){
@@ -2226,7 +2242,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.27")
+                SettingsRow("版本",value="0.6.28")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
