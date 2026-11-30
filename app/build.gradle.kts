@@ -15,6 +15,7 @@ android {
         versionName = "0.6.22"
     }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("docs/licenses"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

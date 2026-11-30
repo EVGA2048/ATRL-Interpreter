@@ -9,7 +9,10 @@ The following components are downloaded by scripts/fetch-models.sh; model and ru
 - T-one: T-Software DC, https://github.com/voicekit-team/T-one — Apache-2.0.
 - CED-Tiny INT8: Xiaomi, https://huggingface.co/mispeech/ced-tiny — upstream model card declares Apache-2.0. Training code at https://github.com/RicherMans/CED is GPL-3.0 and is not included. Converted by sherpa-onnx.
 - AudioSet labels: https://research.google.com/audioset/download.html.
-- ONNX Runtime: https://github.com/microsoft/onnxruntime — MIT; runtime license and third-party notices must be included in binary redistribution.
+- ONNX Runtime: https://github.com/microsoft/onnxruntime — MIT; MIT license and third-party notices included from the exact runtime build commit 33ca962 (https://github.com/csukuangfj/onnxruntime/tree/33ca962). Android runtime archive and bundled arm64 shared library hashes were checked against the Sherpa-ONNX v2.0.3 CMake dependency.
 - Google ML Kit Translate: https://developers.google.com/ml-kit/terms.
 
 See ../MODELS.md for pinned model artifacts and checksums. Interpreter's own source license remains undecided.
+
+- Tesseract4Android 4.9.0 and tessdata_fast 4.1.0: Apache-2.0; see Tesseract-OCR.txt.
+- Optional local TTS packs are not bundled in the APK; see Offline-TTS.txt.
