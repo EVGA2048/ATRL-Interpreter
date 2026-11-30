@@ -1,5 +1,13 @@
 # Development log
 
+## 0.6.24
+
+- Remember authenticated remote-input peers in AES-GCM encrypted storage backed by Android Keystore.
+- Discover the paired receiver via mDNS and retain manual private IPv4 address/port selection. TLS certificate pin validation is mandatory even after discovery.
+- Check authenticated connection/authorization state and preserve unilateral local forget. No automatic resend after an ambiguous delivery result.
+- Interpreter Tools 0.1.1 macOS and Windows x64 builds are available in the private AstroLink project. BLE remains unimplemented; actual Android/desktop interoperability is pending.
+- 41 JVM tests pass (37 existing policy tests and four remote-input tests).
+
 ## 0.6.23
 
 - Dedicated remote-input page: translate to Russian, edit the result, and explicitly push to Interpreter Tools on the local network.

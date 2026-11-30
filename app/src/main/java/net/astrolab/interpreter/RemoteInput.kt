@@ -14,7 +14,13 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
-internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:String,val key:String,val authenticated:Boolean=false){
+internal fun isPrivateInputHost(host:String):Boolean{
+    val parts=host.split('.')
+    if(parts.size!=4||parts.any{it.isEmpty()||it.length>3||it.any{c->c !in '0'..'9'}||it.length>1&&it[0]=='0'})return false
+    val p=parts.map{it.toInt()}
+    return p.all{it in 0..255}&&(p[0]==10||p[0]==172&&p[1] in 16..31||p[0]==192&&p[1]==168||p[0]==169&&p[1]==254)
+}
+internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:String,val key:String,val authenticated:Boolean=false,val service:String=""){
     override fun toString()="InputPairing(redacted)"
     companion object{
         fun parse(value:String):InputPairing{
@@ -25,14 +31,13 @@ internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:Str
             val addresses=json.getJSONArray("hosts")
             require(addresses.length() in 1..16)
             val hosts=(0 until addresses.length()).map{addresses.getString(it)}.distinct()
-            require(hosts.all{h->
-                val p=h.split('.').map{it.toIntOrNull()?:-1}
-                p.size==4&&p.all{it in 0..255}&&(p[0]==10||p[0]==172&&p[1] in 16..31||p[0]==192&&p[1]==168||p[0]==169&&p[1]==254)
-            })
+            require(hosts.all(::isPrivateInputHost))
             val port=json.getInt("port");require(port in 1..65535)
             val pin=json.getString("pin");val key=json.getString("key")
             require(pin.matches(Regex("[0-9a-f]{64}"))&&key.matches(Regex("[0-9a-f]{64}")))
-            return InputPairing(hosts,port,pin,key)
+            val service=json.optString("service")
+            require(service.isEmpty()||service=="IT-"+pin.take(20))
+            return InputPairing(hosts,port,pin,key,service=service)
         }
     }
 }
@@ -45,6 +50,12 @@ internal object RemoteInputClient{
         val key=reply.getString("key")
         require(key.matches(Regex("[0-9a-f]{64}"))&&key!=bootstrap.key)
         return bootstrap.copy(key=key,authenticated=true)
+    }
+    fun status(pair:InputPairing,host:String):Boolean{
+        require(pair.authenticated)
+        val response=exchange(pair,host,"status",null)
+        check(response.getBoolean("ok"))
+        return response.getBoolean("armed")
     }
     fun push(pair:InputPairing,host:String,text:String):Boolean{
         require(pair.authenticated)
@@ -87,6 +98,91 @@ internal object RemoteInputClient{
                 check(reply.getString("id")==id)
                 return reply
             }
+        }
+    }
+}
+
+/** Pairing credentials never leave encrypted local storage; bootstrap QR is not saved. */
+internal class InputPairStore(context:android.content.Context){
+    private val prefs=context.getSharedPreferences("remote_input",android.content.Context.MODE_PRIVATE)
+    private val alias="interpreter_remote_input_v1"
+    private fun store()=java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+    private fun key():javax.crypto.SecretKey{
+        (store().getKey(alias,null) as? javax.crypto.SecretKey)?.let{return it}
+        return javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore").apply{
+            init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+        }.generateKey()
+    }
+    fun save(pair:InputPairing,host:String){
+        require(pair.authenticated&&host in pair.hosts)
+        val data=JSONObject().put("v",1).put("hosts",org.json.JSONArray(pair.hosts))
+            .put("port",pair.port).put("pin",pair.pin).put("key",pair.key)
+            .put("service",pair.service).put("host",host).toString().toByteArray(Charsets.UTF_8)
+        val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,key())
+        val encoded=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)
+        check(!prefs.getBoolean("forget_pending",false))
+        check(prefs.edit().putString("paired",encoded).commit())
+    }
+    fun load():Pair<InputPairing,String>?{
+        check(!prefs.getBoolean("forget_pending",false)){"Pairing revocation pending"}
+        val raw=prefs.getString("paired",null)?:return null
+        val parts=raw.split(":");require(parts.size==2)
+        val cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE,key(),javax.crypto.spec.GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)))
+        val plain=cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP))
+        val json=JSONObject(String(plain,Charsets.UTF_8))
+        val pair=InputPairing.parse("IT1:"+Base64.encodeToString(plain,Base64.NO_WRAP)).copy(authenticated=true)
+        return pair to json.optString("host").takeIf{it in pair.hosts}.orEmpty().ifBlank{pair.hosts.first()}
+    }
+    fun forget(){
+        // Remove the encryption key as well as the ciphertext, independently of peer availability.
+        check(prefs.edit().putBoolean("forget_pending",true).commit())
+        val keys=store()
+        if(keys.containsAlias(alias))keys.deleteEntry(alias)
+        check(prefs.edit().remove("paired").remove("forget_pending").commit())
+    }
+}
+
+/** Discovery is untrusted routing metadata. Every connection still checks its paired certificate pin. */
+internal object InputDiscovery{
+    @Suppress("DEPRECATION")
+    fun resolve(context:android.content.Context,pair:InputPairing):Pair<InputPairing,String>?{
+        if(pair.service.isBlank())return null
+        val nsd=context.getSystemService(android.content.Context.NSD_SERVICE) as? android.net.nsd.NsdManager?:return null
+        val done=java.util.concurrent.CountDownLatch(1)
+        val resolving=java.util.concurrent.atomic.AtomicBoolean(false)
+        val active=java.util.concurrent.atomic.AtomicBoolean(true)
+        val result=java.util.concurrent.atomic.AtomicReference<Pair<InputPairing,String>?>(null)
+        val listener=object:android.net.nsd.NsdManager.DiscoveryListener{
+            override fun onDiscoveryStarted(type:String){}
+            override fun onDiscoveryStopped(type:String){done.countDown()}
+            override fun onStartDiscoveryFailed(type:String,code:Int){done.countDown()}
+            override fun onStopDiscoveryFailed(type:String,code:Int){done.countDown()}
+            override fun onServiceLost(service:android.net.nsd.NsdServiceInfo){}
+            override fun onServiceFound(service:android.net.nsd.NsdServiceInfo){
+                if(!active.get()||service.serviceName!=pair.service||!resolving.compareAndSet(false,true))return
+                runCatching{nsd.resolveService(service,object:android.net.nsd.NsdManager.ResolveListener{
+                    override fun onResolveFailed(service:android.net.nsd.NsdServiceInfo,error:Int){resolving.set(false)}
+                    override fun onServiceResolved(service:android.net.nsd.NsdServiceInfo){
+                        if(!active.get())return
+                        val host=service.host?.hostAddress
+                        val port=service.port
+                        if(host!=null&&isPrivateInputHost(host)&&port in 1..65535){
+                            result.set(pair.copy(hosts=(listOf(host)+pair.hosts).distinct().take(16),port=port) to host)
+                        }
+                        done.countDown()
+                    }
+                })}.onFailure{resolving.set(false)}
+            }
+        }
+        return try{
+            nsd.discoverServices("_it-input._tcp.",android.net.nsd.NsdManager.PROTOCOL_DNS_SD,listener)
+            done.await(4,java.util.concurrent.TimeUnit.SECONDS);result.get()
+        }catch(_:Exception){null}finally{
+            active.set(false);runCatching{nsd.stopServiceDiscovery(listener)}
         }
     }
 }

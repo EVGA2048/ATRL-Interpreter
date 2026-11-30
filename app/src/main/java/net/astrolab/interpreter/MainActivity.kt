@@ -229,6 +229,9 @@ class MainActivity : ComponentActivity() {
         engine = Engine(applicationContext)
         observeConnectivity()
         archive = Archive(this); settings = ApiSettings(this)
+        runCatching{remotePairStore.load()}.onSuccess{saved->
+            saved?.let{remotePair=it.first;remoteHost=it.second;remoteStatus="已保存配对"}
+        }.onFailure{remoteStatus="配对凭据读取失败，请重新配对";runCatching{remotePairStore.forget()}}
         runCatching { settings.load() }.onSuccess { api = it }.onFailure { message = "API 配置读取失败，请重新保存" }
         nativeLanguage=archive.nativeLanguage();partnerLanguage=archive.partnerLanguage()
         if(partnerLanguage==nativeLanguage)partnerLanguage=if(nativeLanguage=="ru")"zh" else "ru"
@@ -573,12 +576,14 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var remotePair by mutableStateOf<InputPairing?>(null)
+    private val remotePairStore by lazy{InputPairStore(applicationContext)}
     private var remoteScanner by mutableStateOf(false)
     private val remoteCameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         remoteScanner=granted
         if(!granted)remoteStatus="未授予相机权限，可粘贴配对信息。"
     }
     private var remoteHost by mutableStateOf("")
+    private var remoteManual by mutableStateOf(false)
     private var remoteSource by mutableStateOf("")
     private var remoteTranslation by mutableStateOf("")
     private var remoteStatus by mutableStateOf("")
@@ -588,10 +593,23 @@ class MainActivity : ComponentActivity() {
         val scheme=MaterialTheme.colorScheme
         var pairingText by remember{mutableStateOf("")}
         var menu by remember{mutableStateOf(false)}
+        var manual by remember{mutableStateOf(false)}
+        var manualAddress by remember{mutableStateOf("")}
         val focus=LocalFocusManager.current
         val pair=remotePair
+        if(manual && pair!=null)AlertDialog(onDismissRequest={manual=false},title={Text("电脑地址")},
+            text={OutlinedTextField(manualAddress,{manualAddress=it.take(64)},label={Text("IPv4:端口")},singleLine=true)},
+            confirmButton={TextButton(onClick={
+                val address=manualAddress.substringBeforeLast(':',"")
+                val port=manualAddress.substringAfterLast(':',"").toIntOrNull()
+                if(isPrivateInputHost(address)&&port!=null&&port in 1..65535){
+                    val next=pair.copy(hosts=(listOf(address)+pair.hosts).distinct().take(16),port=port)
+                    remotePair=next;remoteHost=address;remoteManual=true;manual=false
+                    remoteStatus="已修改地址，连接时仍需校验证书"
+                }else remoteStatus="地址无效"
+            }){Text("确定")}},dismissButton={TextButton(onClick={manual=false}){Text("取消")}})
         if(remoteScanner)PairingScanner(this,onResult={
-            remotePair=it;remoteHost=it.hosts.first();remoteScanner=false;remoteStatus="请选择地址并完成配对"
+            remotePair=it;remoteHost=it.hosts.first();remoteManual=false;remoteScanner=false;remoteStatus="请选择地址并完成配对"
         },onClose={remoteScanner=false})
         Surface(shape=RoundedCornerShape(16.dp),color=scheme.surface,modifier=Modifier.fillMaxWidth()){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -604,33 +622,65 @@ class MainActivity : ComponentActivity() {
                     OutlinedTextField(pairingText,{pairingText=it.take(4096)},label={Text("配对信息")},modifier=Modifier.fillMaxWidth(),singleLine=true,
                         visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
                     Button(onClick={
-                        runCatching{InputPairing.parse(pairingText)}.onSuccess{remotePair=it;remoteHost=it.hosts.first();pairingText="";remoteStatus="请选择地址并完成配对";focus.clearFocus()}.onFailure{remoteStatus="配对信息无效"}
+                        runCatching{InputPairing.parse(pairingText)}.onSuccess{remotePair=it;remoteHost=it.hosts.first();remoteManual=false;pairingText="";remoteStatus="请选择地址并完成配对";focus.clearFocus()}.onFailure{remoteStatus="配对信息无效"}
                     },enabled=pairingText.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("载入配对信息")}
                 }else{
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){
                             TextButton(onClick={menu=true},enabled=!remoteBusy){Text(remoteHost+":"+pair.port)}
                             DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                                pair.hosts.forEach{host->DropdownMenuItem(text={Text(host)},onClick={remoteHost=host;menu=false})}
+                                pair.hosts.forEach{host->DropdownMenuItem(text={Text(host)},onClick={remoteHost=host;remoteManual=true;menu=false})}
+                                DropdownMenuItem(text={Text("手动指定地址")},onClick={manualAddress=remoteHost+":"+pair.port;manual=true;menu=false})
                             }
                         }
-                        TextButton(onClick={remotePair=null;remoteHost="";remoteStatus="已忘记配对"},enabled=!remoteBusy){Text(if(pair.authenticated)"忘记配对" else "取消")}
+                        TextButton(onClick={
+                            val cleared=runCatching{remotePairStore.forget()}.isSuccess
+                            if(cleared){remotePair=null;remoteHost="";remoteManual=false;remoteStatus="已忘记配对"}
+                            else{remotePair=pair.copy(authenticated=false);remoteStatus="本地凭据清除失败，请取消并重新配对"}
+                        },enabled=!remoteBusy){Text(if(pair.authenticated)"忘记配对" else "取消")}
                     }
                     if(!pair.authenticated){
                         Button(onClick={
                             val h=remoteHost
                             remoteBusy=true;remoteStatus="正在配对"
                             remoteWorker.execute{
-                                val result=runCatching{RemoteInputClient.pair(pair,h)}
+                                val result=runCatching{
+                                    val (candidate,host)=(if(remoteManual)null else InputDiscovery.resolve(applicationContext,pair))?: (pair to h)
+                                    val verified=RemoteInputClient.pair(candidate,host)
+                                    remotePairStore.save(verified,host)
+                                    verified to host
+                                }
                                 runOnUiThread{
                                     remoteBusy=false
-                                    result.onSuccess{remotePair=it;remoteStatus="已配对"}.onFailure{
+                                    result.onSuccess{remotePair=it.first;remoteHost=it.second;remoteStatus="已配对"}.onFailure{
                                         remoteStatus="配对失败。请选择正确地址；若二维码已失效，请在电脑重新开启接收。"
                                     }
                                 }
                             }
                         },enabled=!remoteBusy,modifier=Modifier.fillMaxWidth()){Text("完成配对")}
-                    }else Text("已配对",fontSize=13.sp,color=scheme.primary)
+                    }else{
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Text("已配对",fontSize=13.sp,color=scheme.primary,modifier=Modifier.weight(1f))
+                            TextButton(onClick={
+                                remoteBusy=true;remoteStatus="正在查找电脑"
+                                remoteWorker.execute{
+                                    val result=runCatching{
+                                        val (candidate,host)=InputDiscovery.resolve(applicationContext,pair)?: (pair to remoteHost)
+                                        val armed=RemoteInputClient.status(candidate,host)
+                                        remotePairStore.save(candidate,host)
+                                        Triple(candidate,host,armed)
+                                    }
+                                    runOnUiThread{
+                                        remoteBusy=false
+                                        result.onSuccess{
+                                            remotePair=it.first;remoteHost=it.second;remoteManual=false
+                                            remoteStatus=if(it.third)"已连接 · 允许输入" else "已连接 · 等待电脑授权"
+                                        }.onFailure{remoteStatus="无法验证电脑，请检查接收状态；若已忘记配对，请重新扫码"}
+                                    }
+                                }
+                            },enabled=!remoteBusy){Text("检查连接")}
+                        }
+                    }
                 }
             }
         }
@@ -650,10 +700,19 @@ class MainActivity : ComponentActivity() {
                     val p=remotePair?:return@Button;val h=remoteHost;val text=remoteTranslation.trim()
                     remoteBusy=true;remoteStatus="正在推送";focus.clearFocus()
                     remoteWorker.execute{
-                        val result=runCatching{RemoteInputClient.push(p,h,text)}
+                        val result=runCatching{
+                            val (candidate,host)=(if(remoteManual)null else InputDiscovery.resolve(applicationContext,p))?: (p to h)
+                            val accepted=RemoteInputClient.push(candidate,host,text)
+                            val saved=runCatching{remotePairStore.save(candidate,host)}.isSuccess
+                            Triple(accepted,candidate,host) to saved
+                        }
                         runOnUiThread{
                             remoteBusy=false
-                            remoteStatus=result.fold({if(it)"已推送" else "电脑拒绝输入，请允许一次输入并检查光标位置"},{"未收到成功确认，请检查电脑。不要直接重复推送。"})
+                            remoteStatus=result.fold({
+                                val (accepted,candidate,host)=it.first
+                                remotePair=candidate;remoteHost=host
+                                (if(accepted)"已推送" else "电脑拒绝输入，请检查授权和光标位置")+(if(it.second)"" else "；地址保存失败")
+                            },{"未收到成功确认，请检查电脑。不要直接重复推送。"})
                         }
                     }
                 },enabled=pair?.authenticated==true&&remoteTranslation.isNotBlank()&&!remoteBusy,modifier=Modifier.fillMaxWidth()){Text("推送")}
@@ -2063,7 +2122,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.23")
+                SettingsRow("版本",value="0.6.24")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
