@@ -609,6 +609,7 @@ class MainActivity : ComponentActivity() {
     private val remoteWorker=Executors.newSingleThreadExecutor()
     private var remoteConnectionStatus by mutableStateOf("")
     private var remoteOperation by mutableStateOf("")
+    private var remoteVerifiedAt=0L
     private fun startRemotePair(pair:InputPairing,host:String,manual:Boolean=false){
         if(remoteBusy)return
         remotePair=pair;remoteHost=host;remoteManual=manual
@@ -622,7 +623,7 @@ class MainActivity : ComponentActivity() {
             }
             runOnUiThread{
                 remoteBusy=false;remoteOperation=""
-                result.onSuccess{remotePair=it.first;remoteHost=it.second;remoteConnectionStatus="配对成功"}
+                result.onSuccess{remotePair=it.first;remoteHost=it.second;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime();remoteConnectionStatus="配对成功"}
                     .onFailure{remoteConnectionStatus="配对失败：接收服务不可用或认证未通过"}
             }
         }
@@ -646,7 +647,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread{
                 remoteBusy=false;remoteOperation=""
                 result.onSuccess{
-                    remotePair=it.first;remoteHost=it.second
+                    remotePair=it.first;remoteHost=it.second;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime()
                     remoteConnectionStatus=if(it.third)"已连接，输入已授权" else "已连接，输入未授权"
                 }.onFailure{remoteConnectionStatus="连接失败：接收服务不可用或认证未通过"}
             }
@@ -680,7 +681,7 @@ class MainActivity : ComponentActivity() {
             confirmButton={TextButton(onClick={
                 forget=false
                 val cleared=runCatching{remotePairStore.forget()}.isSuccess
-                if(cleared){remotePair=null;remoteHost="";remoteManual=false;remoteConnectionStatus="已忘记配对"}
+                if(cleared){remotePair=null;remoteHost="";remoteManual=false;remoteVerifiedAt=0;remoteConnectionStatus="已忘记配对"}
                 else{remotePair=pair?.copy(authenticated=false);remoteConnectionStatus="配对凭据撤销失败"}
             }){Text("忘记")}},dismissButton={TextButton(onClick={forget=false}){Text("取消")}})
         if(manual&&pair!=null)AlertDialog(onDismissRequest={manual=false},title={Text("电脑地址")},
@@ -690,7 +691,7 @@ class MainActivity : ComponentActivity() {
                 val port=manualAddress.substringAfterLast(':',"").toIntOrNull()
                 if(isPrivateInputHost(address)&&port!=null&&port in 1..65535){
                     val next=pair.copy(hosts=(listOf(address)+pair.hosts).distinct().take(16),port=port)
-                    remotePair=next;remoteHost=address;remoteManual=true;manual=false;remoteConnectionStatus="地址已更新"
+                    remotePair=next;remoteHost=address;remoteManual=true;remoteVerifiedAt=0;manual=false;remoteConnectionStatus="地址已更新"
                 }else{remoteConnectionStatus="地址无效";manual=false}
             }){Text("确定")}},dismissButton={TextButton(onClick={manual=false}){Text("取消")}})
         if(remoteScanner)PairingScanner(this,onResult={
@@ -714,7 +715,7 @@ class MainActivity : ComponentActivity() {
                                 DropdownMenuItem(text={Text("输入配对信息")},onClick={menu=false;paste=true})
                             }else{
                                 if(paired)DropdownMenuItem(text={Text("检查连接")},onClick={menu=false;checkRemote(pair)})
-                                pair.hosts.forEach{host->DropdownMenuItem(text={Text(host)},onClick={remoteHost=host;remoteManual=true;menu=false;remoteConnectionStatus="地址已选择"})}
+                                pair.hosts.forEach{host->DropdownMenuItem(text={Text(host)},onClick={remoteHost=host;remoteManual=true;remoteVerifiedAt=0;menu=false;remoteConnectionStatus="地址已选择"})}
                                 DropdownMenuItem(text={Text("手动指定地址")},onClick={manualAddress=remoteHost+":"+pair.port;manual=true;menu=false})
                                 DropdownMenuItem(text={Text("忘记配对")},onClick={menu=false;forget=true})
                             }
@@ -740,7 +741,7 @@ class MainActivity : ComponentActivity() {
                 if(!paired&&!remoteBusy){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Button(onClick={if(pair==null)scanRemote() else startRemotePair(pair,remoteHost,remoteManual)},
-                            shape=RoundedCornerShape(8.dp),modifier=Modifier.weight(1f).height(42.dp)){
+                            shape=RoundedCornerShape(10.dp),modifier=Modifier.weight(1f).height(44.dp)){
                             Text(if(pair==null)"扫码配对" else "重试配对")
                         }
                         if(pair!=null)TextButton(onClick={scanRemote()}){Text("重新扫码")}
@@ -756,7 +757,7 @@ class MainActivity : ComponentActivity() {
                         NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(20.dp).semantics{contentDescription="清除原文"})
                     }
                 }
-                BasicTextField(remoteSource,{remoteSource=it.take(2000);remoteTranslation="";remoteStatus=""},enabled=!remoteBusy,
+                BasicTextField(remoteSource,{remoteSource=it.take(2000);remoteTranslation="";remoteStatus=""},enabled=remoteOperation!="translate",
                     modifier=Modifier.fillMaxWidth().heightIn(min=96.dp).padding(vertical=8.dp),
                     textStyle=TextStyle(color=scheme.onSurface,fontSize=22.sp,lineHeight=30.sp),cursorBrush=SolidColor(scheme.primary),
                     decorationBox={inner->Box{if(remoteSource.isEmpty())Text("原文",fontSize=22.sp,color=scheme.onSurfaceVariant.copy(alpha=.65f));inner()}})
@@ -780,7 +781,7 @@ class MainActivity : ComponentActivity() {
                         NavGlyph("copy",scheme.primary,Modifier.size(20.dp).semantics{contentDescription="复制译文"})
                     }
                 }
-                BasicTextField(remoteTranslation,{remoteTranslation=it.take(4096);remoteStatus=""},enabled=!remoteBusy,
+                BasicTextField(remoteTranslation,{remoteTranslation=it.take(4096);remoteStatus=""},enabled=remoteOperation!="translate",
                     modifier=Modifier.fillMaxWidth().heightIn(min=104.dp).padding(vertical=8.dp),
                     textStyle=TextStyle(color=scheme.onSurface,fontSize=22.sp,lineHeight=30.sp),cursorBrush=SolidColor(scheme.primary),
                     decorationBox={inner->Box{if(remoteTranslation.isEmpty())Text("译文",fontSize=22.sp,color=scheme.onSurfaceVariant.copy(alpha=.65f));inner()}})
@@ -791,23 +792,29 @@ class MainActivity : ComponentActivity() {
                     }
                     remoteBusy=true;remoteOperation="push";remoteStatus="";hideKeyboard()
                     val manualMode=remoteManual
+                    val recent=remoteVerifiedAt>0&&android.os.SystemClock.elapsedRealtime()-remoteVerifiedAt<120_000
                     remoteWorker.execute{
                         val result=runCatching{
-                            val (candidate,host)=(if(manualMode)null else InputDiscovery.resolve(applicationContext,p))?: (p to h)
+                            // Reuse a recently authenticated route. On stale routes, only read-only status
+                            // may be retried/discovered. The input itself is never retried.
+                            val (candidate,host)=if(manualMode||recent) p to h else {
+                                val checked=runCatching{RemoteInputClient.statusInfo(p,h).pair}.getOrNull()
+                                if(checked!=null)checked to h else InputDiscovery.resolve(applicationContext,p)?: (p to h)
+                            }
                             val result=RemoteInputClient.pushInfo(candidate,host,text)
                             val saved=runCatching{remotePairStore.save(result.pair,host)}.isSuccess
-                            Triple(result.accepted,result.pair,host) to saved
+                            Triple(result,result.pair,host) to saved
                         }
                         runOnUiThread{
                             remoteBusy=false;remoteOperation=""
                             remoteStatus=result.fold({
-                                val (accepted,candidate,host)=it.first
-                                remotePair=candidate;remoteHost=host
-                                (if(accepted)"已推送" else "输入未授权或目标控件不支持")+(if(it.second)"" else "；地址保存失败")
-                            },{"传输结果未确认"})
+                                val (delivery,candidate,host)=it.first
+                                remotePair=candidate;remoteHost=host;remoteVerifiedAt=android.os.SystemClock.elapsedRealtime()
+                                (if(delivery.accepted)"已推送" else inputErrorMessage(delivery.error))+(if(it.second)"" else "；地址保存失败")
+                            },{remoteVerifiedAt=0;"传输结果未确认"})
                         }
                     }
-                },enabled=pushReady,shape=RoundedCornerShape(8.dp),modifier=Modifier.fillMaxWidth().height(48.dp)){
+                },enabled=pushReady,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().height(48.dp)){
                     if(remoteOperation=="push")CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=scheme.onPrimary)
                     else NavGlyph("send",if(pushReady)scheme.onPrimary else scheme.onSurfaceVariant,Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp));Text(if(remoteOperation=="push")"推送中" else "推送到电脑")
@@ -2219,7 +2226,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.26")
+                SettingsRow("版本",value="0.6.27")
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,

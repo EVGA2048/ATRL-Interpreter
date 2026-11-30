@@ -1,5 +1,11 @@
 # Development log
 
+## 0.6.27
+
+- Pairing scanner: larger preview, preferred 1280x960 analysis resolution, tap AF/AE with auto-cancel, reused luminance buffers, full/center crop and alternate threshold/inversion QR decoding.
+- Reuse recently authenticated routes for 120 seconds; stale routes receive a read-only probe before discovery. No automatic input retry. Keep text fields editable during connection and delivery work.
+- Restore prior button radii and display specific macOS input failure reasons. Companion macOS 0.1.4. Actual scan speed, focus and target insertion require device verification.
+
 ## 0.6.26
 
 - Refine Input layout and concise status text; remove decorative status indicators. Expand connection details only on request.

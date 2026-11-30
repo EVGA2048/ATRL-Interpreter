@@ -45,7 +45,15 @@ internal data class InputPairing(val hosts:List<String>,val port:Int,val pin:Str
 internal fun safeInputDeviceName(value:String)=value.filterNot{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'}.trim().take(48)
 internal fun inputDeviceName()=safeInputDeviceName(Build.MODEL).ifBlank{"Android"}
 internal data class InputStatus(val pair:InputPairing,val armed:Boolean)
-internal data class InputResult(val pair:InputPairing,val accepted:Boolean)
+internal data class InputResult(val pair:InputPairing,val accepted:Boolean,val error:String="")
+internal fun inputErrorMessage(code:String):String=when(code){
+    "AX_PERMISSION"->"电脑辅助功能权限未生效"
+    "SECURE_INPUT"->"电脑安全输入已启用"
+    "NO_FOCUS"->"目标文本框未获得焦点"
+    "UNSUPPORTED_FIELD"->"目标控件不支持文本插入"
+    "AX_WRITE_FAILED"->"系统文本插入失败"
+    else->"输入未授权或请求已被拒绝"
+}
 internal object RemoteInputClient{
     private fun named(pair:InputPairing,reply:JSONObject):InputPairing {
         val name=safeInputDeviceName(reply.optString("device"))
@@ -72,7 +80,7 @@ internal object RemoteInputClient{
         require(pair.authenticated)
         require(text.isNotBlank()&&text.toByteArray(Charsets.UTF_8).size<=4096&&text.none{it.code<32||it.code in 127..159||it=='\u2028'||it=='\u2029'})
         val reply=exchange(pair,host,"input",text)
-        return InputResult(named(pair,reply),reply.getBoolean("ok"))
+        return InputResult(named(pair,reply),reply.getBoolean("ok"),reply.optString("error"))
     }
     private fun exchange(pair:InputPairing,host:String,op:String,text:String?):JSONObject{
         check(Build.VERSION.SDK_INT>=29){"Android 10 or newer is required"}
