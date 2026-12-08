@@ -1,5 +1,11 @@
 # Development log
 
+## 0.7.0 (assistant experiment)
+
+- Private assistant, local SQLite memories with confirmed edits, task-linked conversations, optional adaptive suggestions and delegated conversation with explicit adoption.
+- Independent bounded tool calling and cancellation, no automatic speech.
+- See [Assistant architecture and limitations](ASSISTANT.md). Debug build, 45 JVM tests; device/API verification pending.
+
 ## 0.6.29
 
 - Negotiate TLS 1.2 or 1.3 for the desktop input profile, including Windows 10 Schannel. Certificate fingerprint validation and required ALPN remain unchanged. No unencrypted fallback.

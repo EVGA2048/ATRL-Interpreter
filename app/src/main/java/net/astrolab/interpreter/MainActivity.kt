@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
                     photoViewer?.let{key(it){PhotoViewer(it)}}
                     if(balanceDialog)BalanceDetails()
                     sentenceEdit?.let{request->key(request){SentenceEditDialog(request)}}
-                    BackHandler(page !in listOf("text","live","remote","notes","terms")){navigate(if(page=="detail")"notes" else previousPage)}
+                    BackHandler(page !in listOf("text","live","remote","assistant","notes","terms")){navigate(if(page=="detail")"notes" else previousPage)}
                     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
                         val wide=maxWidth>=650.dp
                         var settledNetwork by remember{mutableStateOf<Boolean?>(null)}
@@ -286,15 +286,17 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.align(Alignment.TopCenter).widthIn(max=920.dp).fillMaxSize()){
                             Row(Modifier.fillMaxWidth().padding(start=20.dp,end=12.dp,top=5.dp,bottom=8.dp).heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
                                 if(page in listOf("settings","detail")) TextButton(onClick={navigate(if(page=="detail")"notes" else previousPage)},contentPadding=PaddingValues(end=12.dp)){Text("‹ 返回",fontSize=16.sp)}
-                                Text(when(page){"text"->"翻译";"live"->"传译";"notes"->"记录";"terms"->"词库";"settings"->"设置";"remote"->"输入";else->"会话"},fontSize=if(page in listOf("detail","settings"))23.sp else 32.sp,letterSpacing=(-.8).sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                                Text(when(page){"text"->"翻译";"live"->"传译";"notes"->"记录";"terms"->"词库";"settings"->"设置";"remote"->"输入";"assistant"->"助手";else->"会话"},fontSize=if(page in listOf("detail","settings"))23.sp else 32.sp,letterSpacing=(-.8).sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                                 if(page=="live")TranslationFlipToggle()
-                                if(cloud&&balanceSupported&&lowApiBalance(balance)&&page in listOf("text","live","remote","notes","terms"))BalanceWarningIcon()
+                                if(cloud&&balanceSupported&&lowApiBalance(balance)&&page in listOf("text","live","remote","assistant","notes","terms"))BalanceWarningIcon()
                                 if(page in listOf("text","live","remote"))ModeIndicator()
                                 if(page !in listOf("settings","detail"))IconButton(onClick={previousPage=page;navigate("settings")}){NavGlyph("settings",scheme.onSurface,Modifier.size(24.dp))}
                             }
                             key(page){
                                 if(page=="live") {
                                     Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=if(wide)32.dp else 16.dp)){LivePage()}
+                                } else if(page=="assistant"){
+                                    Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=if(wide)32.dp else 16.dp)){AssistantPage()}
                                 } else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=if(wide)32.dp else 16.dp).padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                                     if(message.isNotBlank())Text(message,color=scheme.primary,fontSize=13.sp)
                                     when(page){"text"->TextPage();"notes"->NotesPage();"terms"->TermsPage();"detail"->DetailPage();"settings"->SettingsPage();"remote"->RemoteInputPage()}
@@ -303,7 +305,7 @@ class MainActivity : ComponentActivity() {
                             if(page !in listOf("settings","detail")){
                                 HorizontalDivider(color=scheme.outline.copy(alpha=.6f))
                                 Row(Modifier.fillMaxWidth().background(scheme.surface).padding(horizontal=8.dp,vertical=3.dp)){
-                                    for((id,label) in listOf("text" to "翻译","live" to "传译","remote" to "输入","notes" to "记录","terms" to "词库")){
+                                    for((id,label) in listOf("text" to "翻译","live" to "传译","remote" to "输入","assistant" to "助手","notes" to "记录","terms" to "词库")){
                                         val activeTab=page==id
                                         val color by animateColorAsState(if(activeTab)scheme.primary else scheme.onSurfaceVariant,tween(160),label="tab")
                                         Column(Modifier.weight(1f).heightIn(min=57.dp).semantics{selected=activeTab}.clickable{navigate(id)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -355,6 +357,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun summaryBlocker()=summaryAvailability(cloud,api.key.isNotBlank(),networkConnected)
     private fun changeMode(online:Boolean){
+        if(!online){cancelLiveAssistant();cancelPrivateAssistant();assistantDelegate=false}
         if(cloud==online)return
         cloud=online;archive.setCloud(online);engine.setCloudAllowed(online)
         if(!online)tts?.stop()
@@ -462,6 +465,8 @@ class MainActivity : ComponentActivity() {
     }
     private var previousPage="text"
     private fun navigate(to:String){
+        if(page=="live"&&to!="live"){cancelLiveAssistant();assistantDelegate=false;assistantOpening=false}
+        if(page=="assistant"&&to!="assistant")cancelPrivateAssistant()
         page=to;message=""
         if(to=="live"&&warming.compareAndSet(false,true)){
             recognition.execute{
@@ -484,6 +489,9 @@ class MainActivity : ComponentActivity() {
                     line(.24f,.35f,.66f,.35f);line(.24f,.51f,.55f,.51f)
                 }
                 "live"->{for(i in 0..4){val x=.12f+i*.19f;val a=listOf(.14f,.30f,.43f,.26f,.12f)[i];drawLine(color,Offset(w*x,h*(.5f-a)),Offset(w*x,h*(.5f+a)),if(active)2.6.dp.toPx() else st,StrokeCap.Round)}}
+                "assistant"->{
+                    outline(path(listOf(.50f to .06f,.60f to .38f,.94f to .50f,.60f to .62f,.50f to .94f,.40f to .62f,.06f to .50f,.40f to .38f),true))
+                }
                 "remote"->{
                     val corner=androidx.compose.ui.geometry.CornerRadius(w*.11f)
                     if(active)drawRoundRect(color.copy(alpha=.13f),Offset(w*.06f,h*.19f),Size(w*.88f,h*.62f),corner)
@@ -1198,6 +1206,20 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun CaptionPair(s:Segment,sessionId:Long,index:Int,flipTranslation:Boolean=false){
         val scheme=MaterialTheme.colorScheme
+        if(s.assistantInput){
+            Surface(Modifier.fillMaxWidth().padding(vertical=6.dp),shape=RoundedCornerShape(12.dp),color=scheme.primary.copy(alpha=.10f)){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("AI 辅助表达",fontSize=11.sp,color=scheme.primary,modifier=Modifier.weight(1f))
+                        Text(java.text.SimpleDateFormat("HH:mm:ss",Locale.getDefault()).format(java.util.Date(s.time)),fontSize=10.sp,color=scheme.onSurfaceVariant)
+                        IconButton(onClick={speak(s.translated,s.target)},modifier=Modifier.size(32.dp)){NavGlyph("speaker",scheme.primary,Modifier.size(18.dp))}
+                    }
+                    SelectionContainer{Text(s.raw,fontSize=15.sp,color=scheme.primary,modifier=Modifier.rotate(conversationRotation(flipTranslation,s.language,s.raw,nativeLanguage)))}
+                    SelectionContainer{Text(s.translated,fontSize=19.sp,color=scheme.onSurface,modifier=Modifier.rotate(conversationRotation(flipTranslation,s.target,s.translated,nativeLanguage)))}
+                }
+            }
+            return
+        }
         val done=s.translated.isNotBlank()
         val typedColor=if(isSystemInDarkTheme())Color(0xFF83D5BC) else Color(0xFF147A63)
         val rawColor by animateColorAsState(if(s.typedInput)typedColor else if(done)scheme.onSurface else scheme.onSurfaceVariant,tween(220),label="caption color")
@@ -1353,6 +1375,323 @@ class MainActivity : ComponentActivity() {
             HorizontalDivider(Modifier.weight(1f),color=MaterialTheme.colorScheme.outline.copy(alpha=.5f))
         }
     }
+    private val assistantStore by lazy{AssistantStore(applicationContext)}
+    private val assistantEngine=AssistantEngine()
+    private val assistantWorker=Executors.newSingleThreadExecutor()
+    private val assistantPrivateWorker=Executors.newSingleThreadExecutor()
+    private var liveAssistantCall:AssistantCancellation?=null
+    private var privateAssistantCall:AssistantCancellation?=null
+    private var assistantAdaptive by mutableStateOf(false)
+    private var assistantDelegate by mutableStateOf(false)
+    private var assistantGoal by mutableStateOf("")
+    private var assistantTaskId by mutableStateOf(0L)
+    private var assistantOpening=false
+    private var assistantForeground by mutableStateOf(false)
+    private var assistantGoalRevision by mutableIntStateOf(0)
+    private var assistantReplySession:Session?=null
+    private var assistantReplyLanguage=""
+    private var assistantPolishDraft=""
+    private var assistantSetup by mutableStateOf(false)
+    private var assistantConsent by mutableStateOf(false)
+    private var assistantSetupDraft by mutableStateOf("")
+    private var assistantReply by mutableStateOf<AssistantReply?>(null)
+    private var assistantBusy by mutableStateOf(false)
+    private var assistantStatus by mutableStateOf("")
+    private var assistantPrivateBusy by mutableStateOf(false)
+    private var assistantPrivateStatus by mutableStateOf("")
+    private var assistantPrivateDraft by mutableStateOf("")
+    private var assistantChat by mutableStateOf<List<AssistantMessage>>(emptyList())
+    private var assistantMemories by mutableStateOf<List<AssistantMemory>>(emptyList())
+    private var assistantProposal by mutableStateOf<MemoryChange?>(null)
+    private var assistantLoaded=false
+    private var assistantReadMemory by mutableStateOf(false)
+    private var assistantReadHistory by mutableStateOf(false)
+    private var assistantMemoryDialog by mutableStateOf(false)
+    private var assistantEditMemory by mutableStateOf<MemoryChange?>(null)
+    private fun assistantAvailable()=assistantForeground&&cloud&&networkConnected&&api.key.isNotBlank()
+    private fun loadAssistant(){
+        if(assistantLoaded)return
+        runCatching{assistantMemories=assistantStore.memories();assistantChat=assistantStore.chat();assistantLoaded=true}
+            .onFailure{assistantPrivateStatus="本地助手数据库不可用"}
+    }
+    private fun cancelLiveAssistant(){
+        liveAssistantCall?.cancel();liveAssistantCall=null;assistantBusy=false;assistantReply=null;assistantStatus="";assistantPolishDraft="";assistantReplySession=null;assistantReplyLanguage=""
+    }
+    private fun cancelPrivateAssistant(){
+        privateAssistantCall?.cancel();privateAssistantCall=null;assistantPrivateBusy=false
+    }
+    private fun requestLiveAssistant(polish:Boolean=false){
+        if(page!="live"||!assistantAvailable()||finishing||pending>0)return
+        if(!polish&&!assistantAdaptive&&!assistantDelegate)return
+        cancelLiveAssistant();loadAssistant()
+        val snapshot=current
+        val lines=snapshot?.items.orEmpty().filter{it.soundEvent.isBlank()&&!it.photoInput&&it.translated.isNotBlank()}.takeLast(16)
+        val context=lines.joinToString("\n"){(if(it.assistantInput)"AI adopted" else it.language)+": "+it.raw.take(600)+" / "+it.translated.take(600)}
+        val related=if(assistantDelegate&&assistantReadMemory&&assistantTaskId>0)
+            sessions.filter{it.assistantTaskId==assistantTaskId&&it.time!=snapshot?.time}.take(3).joinToString("\n"){s->
+                "Prior task conversation "+s.time+": "+s.summary.ifBlank{s.items.takeLast(6).joinToString(" / "){it.raw+" "+it.translated}}.take(1200)
+            } else ""
+        val combinedContext=related.take(3400)+"\nCurrent conversation:\n"+context.takeLast(6500)
+        val draft=if(polish)quickDraft.trim().take(1500) else ""
+        val task=(if(assistantDelegate)assistantGoal else "")+if(polish&&draft.isNotBlank())"\nUser explicitly requests polishing: "+draft else ""
+        val config=api;val native=nativeLanguage;val partner=partnerLanguage
+        val memories=if(assistantReadMemory)assistantMemories else emptyList()
+        val cancel=AssistantCancellation();liveAssistantCall=cancel;assistantBusy=true
+        assistantWorker.execute{
+            val result=runCatching{assistantEngine.run(config,false,combinedContext,emptyList(),memories,emptyList(),native,partner,task,cancel)}
+            runOnUiThread{
+                if(liveAssistantCall!==cancel)return@runOnUiThread
+                liveAssistantCall=null;assistantBusy=false
+                if(page!="live"||!assistantAvailable()||current!=snapshot||nativeLanguage!=native||partnerLanguage!=partner||api!=config)return@runOnUiThread
+                if(polish&&draft.isNotBlank()&&quickDraft.trim().take(1500)!=draft)return@runOnUiThread
+                result.onSuccess{assistantReply=it.reply;assistantReplySession=snapshot;assistantReplyLanguage=native+"/"+partner;assistantPolishDraft=draft;if(it.reply==null&&polish)assistantStatus="暂无合适建议"}
+                    .onFailure{assistantStatus="助手暂不可用"}
+            }
+        }
+    }
+    private fun adoptAssistant(reply:AssistantReply):Boolean{
+        if(assistantReply!=reply||page!="live"||pending!=0||finishing||!assistantAvailable()||assistantReplySession!=current||assistantReplyLanguage!=nativeLanguage+"/"+partnerLanguage){cancelLiveAssistant();return false}
+        if(assistantPolishDraft.isNotBlank()&&quickDraft.trim().take(1500)!=assistantPolishDraft){cancelLiveAssistant();return false}
+        if(assistantPolishDraft.isNotBlank())quickDraft=""
+        val now=System.currentTimeMillis()
+        val session=current?:Session("会话 "+java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(java.util.Date(now)),emptyList(),time=maxOf(now,(sessions.maxOfOrNull{it.time}?:0L)+1))
+        current=session.copy(items=session.items+Segment(reply.original,translated=reply.translated,language=nativeLanguage,target=partnerLanguage,typedInput=true,assistantInput=true),summary="",assistantTaskId=if(assistantDelegate&&assistantTaskId>0)assistantTaskId else session.assistantTaskId)
+        if(!recording)quickOnlySession=session.time
+        cancelLiveAssistant();saveCurrent()
+        return true
+    }
+    private fun appendAssistantChat(m:AssistantMessage){
+        runCatching{assistantStore.append(m);assistantChat=assistantStore.chat()}
+            .onFailure{assistantPrivateStatus="无法保存助手会话"}
+    }
+    private fun sendAssistantChat(){
+        val text=assistantPrivateDraft.trim().take(4000)
+        if(text.isBlank()||assistantPrivateBusy||assistantProposal!=null||!assistantAvailable())return
+        loadAssistant()
+        if(!assistantLoaded)return
+        assistantPrivateDraft="";appendAssistantChat(AssistantMessage(true,text))
+        assistantPrivateStatus="";assistantPrivateBusy=true
+        val config=api;val chat=assistantChat;val memories=assistantMemories;val history=if(assistantReadHistory)sessions else emptyList()
+        val native=nativeLanguage;val partner=partnerLanguage
+        val cancel=AssistantCancellation();privateAssistantCall=cancel
+        assistantPrivateWorker.execute{
+            val result=runCatching{assistantEngine.run(config,true,"",chat,memories,history,native,partner,"",cancel)}
+            runOnUiThread{
+                if(privateAssistantCall!==cancel)return@runOnUiThread
+                privateAssistantCall=null;assistantPrivateBusy=false
+                if(page!="assistant"||!assistantAvailable()||api!=config)return@runOnUiThread
+                result.onSuccess{if(it.text.isNotBlank())appendAssistantChat(AssistantMessage(false,it.text));assistantProposal=it.change}
+                    .onFailure{assistantPrivateStatus="助手请求失败，请检查网络及 API 设置"}
+            }
+        }
+    }
+    private fun applyAssistantMemoryId(change:MemoryChange):Long?{
+        val id=runCatching{assistantStore.apply(change)}.getOrNull()
+        if(id!=null){
+            assistantMemories=assistantStore.memories()
+            cancelLiveAssistant()
+            if(id==assistantTaskId){
+                if(change.action=="delete"){assistantTaskId=0;assistantGoal="";assistantDelegate=false}
+                else if(change.action=="update"){assistantGoal=change.body;assistantGoalRevision++}
+            }
+        }else assistantPrivateStatus="记忆未保存：内容无效、容量不足或版本已变化"
+        return id
+    }
+    private fun applyAssistantMemory(change:MemoryChange):Boolean=applyAssistantMemoryId(change)!=null
+    @Composable private fun AssistantModeBar(){
+        val scheme=MaterialTheme.colorScheme
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick={assistantDelegate=false;cancelLiveAssistant()},contentPadding=PaddingValues(horizontal=8.dp)){
+                Text("自适应对话",color=if(!assistantDelegate)scheme.primary else scheme.onSurfaceVariant,fontWeight=if(!assistantDelegate)FontWeight.SemiBold else FontWeight.Normal,fontSize=13.sp)
+            }
+            TextButton(onClick={if(assistantDelegate){assistantSetupDraft=assistantGoal;assistantSetup=true}else if(assistantGoal.isNotBlank()){assistantOpening=true;assistantDelegate=true;assistantGoalRevision++;cancelLiveAssistant()}else{assistantSetupDraft="";assistantSetup=true}},contentPadding=PaddingValues(horizontal=8.dp)){
+                Text("委托交流",color=if(assistantDelegate)scheme.primary else scheme.onSurfaceVariant,fontSize=13.sp,fontWeight=if(assistantDelegate)FontWeight.SemiBold else FontWeight.Normal)
+            }
+            Spacer(Modifier.weight(1f))
+            if(!assistantDelegate)TextButton(onClick={if(assistantAdaptive){assistantAdaptive=false;cancelLiveAssistant()}else assistantConsent=true},contentPadding=PaddingValues(horizontal=6.dp)){Text(if(assistantAdaptive)"协助已开" else "AI 协助",fontSize=12.sp)}
+        }
+        if(assistantDelegate){
+            Surface(color=scheme.primary.copy(alpha=.08f),shape=RoundedCornerShape(10.dp)){
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(if(assistantAvailable())"AI 介入中" else "AI 介入暂停 · 离线",color=scheme.primary,fontSize=12.sp,fontWeight=FontWeight.Medium)
+                        Text(assistantGoal,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,color=scheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick={assistantSetupDraft=assistantGoal;assistantSetup=true}){Text("修改")}
+                    TextButton(onClick={assistantDelegate=false;cancelLiveAssistant()}){Text("接管")}
+                }
+            }
+        }
+        if(assistantConsent)AlertDialog(onDismissRequest={assistantConsent=false},title={Text("启用 AI 对话协助")},text={Text("已完成的近期对话将发送至当前 API 以生成建议。只有你点击采用后才会进入对话记录。")},confirmButton={TextButton(onClick={assistantConsent=false;assistantAdaptive=true}){Text("启用")}},dismissButton={TextButton(onClick={assistantConsent=false}){Text("取消")}})
+        if(assistantSetup){
+            var rememberTask by remember{mutableStateOf(assistantTaskId>0)}
+            AlertDialog(onDismissRequest={assistantSetup=false},title={Text("交流目的")},text={
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("说明你接下来要做什么。助手将拟定发言，由你确认。相关对话及启用的记忆会发送到已配置的 API。",fontSize=13.sp)
+                    OutlinedTextField(assistantSetupDraft,{assistantSetupDraft=it.take(2000)},placeholder={Text("例如：询问宿舍桌子申请的办理流程")},minLines=3,maxLines=5)
+                    Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberTask,{rememberTask=it});Text(if(assistantTaskId>0)"保留并更新关联事项" else "保存为记忆中的事项",fontSize=13.sp)}
+                }
+            },confirmButton={TextButton(enabled=assistantSetupDraft.isNotBlank(),onClick={
+                assistantGoal=assistantSetupDraft.trim();assistantSetup=false;assistantOpening=true;assistantDelegate=true;assistantGoalRevision++
+                if(rememberTask){
+                    loadAssistant()
+                    val existing=assistantMemories.find{it.id==assistantTaskId&&it.kind=="事项"}
+                    val change=if(existing!=null)MemoryChange("update",existing.id,existing.revision,"事项",existing.title,assistantGoal,"用户确认的委托目的")
+                        else MemoryChange("create",kind="事项",title=assistantGoal.take(40),body=assistantGoal,source="用户确认的委托目的")
+                    assistantTaskId=applyAssistantMemoryId(change)?:0
+                    if(assistantTaskId==0L)assistantStatus="事项未保存，仍可进行本次交流"
+                }else assistantTaskId=0
+                if(assistantTaskId>0&&recording)current?.let{session->current=session.copy(assistantTaskId=assistantTaskId);saveCurrent()}
+                cancelLiveAssistant()
+            }){Text("开始委托")}},dismissButton={TextButton(onClick={assistantSetup=false}){Text("取消")}})
+        }
+    }
+    @Composable private fun AssistantSuggestionBar(onAccepted:()->Unit){
+        val scheme=MaterialTheme.colorScheme
+        if(assistantAdaptive||assistantDelegate||assistantReply!=null||assistantBusy||assistantStatus.isNotBlank()){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(if(assistantBusy)"助手分析中" else if(!assistantAvailable())"助手需要联网及 API" else assistantStatus,
+                    modifier=Modifier.weight(1f),fontSize=12.sp,color=scheme.onSurfaceVariant)
+                TextButton(onClick={requestLiveAssistant(true)},enabled=assistantAvailable()&&!assistantBusy&&pending==0){Text(if(quickDraft.isBlank())"建议发言" else "帮我润色",fontSize=12.sp)}
+            }
+        }else if(quickDraft.isNotBlank()){
+            TextButton(onClick={requestLiveAssistant(true)},enabled=assistantAvailable()&&pending==0){Text("帮我润色",fontSize=12.sp)}
+        }
+        assistantReply?.let{r->
+            Surface(Modifier.fillMaxWidth().padding(bottom=4.dp),shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,scheme.primary.copy(alpha=.45f)),color=scheme.surface){
+                Column(Modifier.heightIn(max=210.dp).verticalScroll(rememberScrollState()).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(if(assistantDelegate)"助手建议发言" else "你可能想说：",color=scheme.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
+                        TextButton(onClick={assistantReply=null},contentPadding=PaddingValues(0.dp)){Text("忽略",fontSize=12.sp)}
+                    }
+                    Column(Modifier.fillMaxWidth().clickable(enabled=pending==0&&!finishing){if(adoptAssistant(r))onAccepted()},verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text(r.original,fontSize=14.sp)
+                        Text(r.translated,fontSize=13.sp,color=scheme.onSurfaceVariant)
+                        Text("加入对话",fontSize=12.sp,color=scheme.primary,modifier=Modifier.align(Alignment.End))
+                    }
+                }
+            }
+        }
+    }
+    @Composable private fun AssistantPage(){
+        val scheme=MaterialTheme.colorScheme
+        LaunchedEffect(Unit){loadAssistant()}
+        var options by remember{mutableStateOf(false)}
+        var clearConfirm by remember{mutableStateOf(false)}
+        val chatList=rememberLazyListState()
+        val entries=assistantChat.takeLast(100)
+        LaunchedEffect(entries.size,assistantProposal){if(entries.isNotEmpty()||assistantProposal!=null)chatList.scrollToItem((entries.size+if(assistantProposal!=null)1 else 0)-1)}
+        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text("私人会话 · 实验性",fontSize=13.sp,color=scheme.onSurfaceVariant,modifier=Modifier.weight(1f))
+            TextButton(onClick={assistantMemoryDialog=true}){Text("记忆 "+assistantMemories.size)}
+            IconButton(onClick={options=true},modifier=Modifier.size(38.dp)){NavGlyph("settings",scheme.onSurfaceVariant,Modifier.size(20.dp))}
+        }
+        if(assistantDelegate||assistantGoal.isNotBlank()){
+            Surface(shape=corner,color=scheme.surface){
+                Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(assistantGoal,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                    TextButton(onClick={navigate("live")}){Text("返回传译")}
+                }
+            }
+        }
+        if(entries.isEmpty())Text("与助手私下交流、准备事项或纠正记忆。请求由已配置的 API 处理。",fontSize=13.sp,color=scheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=chatList,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=4.dp)){
+        itemsIndexed(entries){_,m->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.user)Arrangement.End else Arrangement.Start){
+                Surface(Modifier.fillMaxWidth(if(m.user).88f else 1f),shape=corner,color=if(m.user)scheme.surfaceVariant else scheme.surface){
+                    Column(Modifier.padding(12.dp)){
+                        SelectionContainer{Text(m.text,fontSize=15.sp,lineHeight=22.sp)}
+                        if(!m.user)TextButton(onClick={assistantTaskId=0;assistantSetupDraft=m.text.take(2000);assistantSetup=true;navigate("live")},contentPadding=PaddingValues(0.dp)){Text("用作交流目的",fontSize=12.sp)}
+                    }
+                }
+            }
+        }
+        assistantProposal?.let{change->
+            item(key="memory-proposal"){
+            val prior=assistantMemories.find{it.id==change.id}
+            Surface(shape=corner,border=BorderStroke(1.dp,scheme.primary.copy(alpha=.5f)),color=scheme.surface){
+                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(when(change.action){"delete"->"删除记忆";"update"->"修正记忆";else->"添加记忆"},color=scheme.primary,fontWeight=FontWeight.Medium)
+                    prior?.let{Text(it.title+"\n"+it.body,color=scheme.onSurfaceVariant,fontSize=13.sp)}
+                    if(change.action!="delete")Text(change.title+"\n"+change.body,fontSize=14.sp)
+                    Row(horizontalArrangement=Arrangement.End,modifier=Modifier.fillMaxWidth()){
+                        TextButton(onClick={assistantProposal=null;appendAssistantChat(AssistantMessage(false,"记忆变更未采用。"))}){Text("取消")}
+                        TextButton(onClick={if(applyAssistantMemory(change)){assistantProposal=null;appendAssistantChat(AssistantMessage(false,"记忆变更已保存。"))}}){Text("确认")}
+                    }
+                }
+            }
+        }
+            }
+        }
+        if(assistantPrivateBusy)Text("正在分析…",fontSize=12.sp,color=scheme.primary)
+        if(assistantPrivateStatus.isNotBlank())Text(assistantPrivateStatus,fontSize=12.sp,color=scheme.error)
+        OutlinedTextField(assistantPrivateDraft,{assistantPrivateDraft=it.take(4000)},modifier=Modifier.fillMaxWidth(),placeholder={Text("与助手交流，或纠正记忆…")},maxLines=5)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("联网助手",fontSize=12.sp,color=scheme.onSurfaceVariant,modifier=Modifier.weight(1f))
+            if(assistantPrivateBusy)TextButton(onClick={cancelPrivateAssistant()}){Text("取消")}
+            else Button(onClick={sendAssistantChat()},enabled=assistantAvailable()&&assistantPrivateDraft.isNotBlank()&&assistantProposal==null){Text("发送")}
+        }
+        if(!assistantAvailable())Text("联网并配置 API 后可使用助手。记忆管理可离线使用。",fontSize=12.sp,color=scheme.onSurfaceVariant)
+        }
+        if(options)AlertDialog(onDismissRequest={options=false},title={Text("助手选项")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text("私人会话不会进入传译记录或自动朗读。请求会发送到配置的 API；记忆保存在本机。启用下方选项后，相关记忆及历史摘录也可能发送给 API。",fontSize=12.sp,color=scheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("传译中使用相关记忆及事项记录",modifier=Modifier.weight(1f),fontSize=13.sp)
+            Switch(assistantReadMemory,{assistantReadMemory=it;cancelLiveAssistant()})
+        }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text("私人助手可搜索历史会话",modifier=Modifier.weight(1f),fontSize=13.sp)
+            Switch(assistantReadHistory,{assistantReadHistory=it;cancelPrivateAssistant()})
+        }
+                TextButton(onClick={options=false;clearConfirm=true},enabled=!assistantPrivateBusy){Text("清空私人会话",color=scheme.error)}
+            }
+        },confirmButton={TextButton(onClick={options=false}){Text("完成")}})
+        if(clearConfirm)AlertDialog(onDismissRequest={clearConfirm=false},title={Text("清空私人会话？")},text={Text("删除本机的私人聊天记录，已确认的记忆不受影响。")},confirmButton={TextButton(onClick={
+            clearConfirm=false;cancelPrivateAssistant();assistantProposal=null
+            runCatching{assistantStore.clearChat();assistantChat=emptyList()}.onFailure{assistantPrivateStatus="无法清空会话"}
+        }){Text("清空",color=scheme.error)}},dismissButton={TextButton(onClick={clearConfirm=false}){Text("取消")}})
+        if(assistantMemoryDialog){
+            var search by remember{mutableStateOf("")}
+            AlertDialog(onDismissRequest={assistantMemoryDialog=false},title={Text("助手记忆")},text={
+                Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedTextField(search,{search=it},placeholder={Text("搜索记忆")},singleLine=true)
+                    TextButton(onClick={assistantEditMemory=MemoryChange("create")}){Text("添加记忆")}
+                    assistantMemories.filter{search.isBlank()||it.title.contains(search,true)||it.body.contains(search,true)}.forEach{m->
+                        HorizontalDivider()
+                        Text(m.kind+" · "+m.title,fontWeight=FontWeight.Medium)
+                        Text(m.body,fontSize=13.sp)
+                        Text(m.source+" · v"+m.revision,fontSize=11.sp,color=scheme.onSurfaceVariant)
+                        Row{
+                            TextButton(onClick={assistantEditMemory=MemoryChange("update",m.id,m.revision,m.kind,m.title,m.body,"用户手动修正")}){Text("编辑")}
+                            TextButton(onClick={assistantEditMemory=MemoryChange("delete",m.id,m.revision,m.kind,m.title,m.body)}){Text("删除")}
+                            if(m.kind=="事项")TextButton(onClick={assistantTaskId=m.id;assistantGoal=m.body;assistantDelegate=false;assistantSetupDraft=m.body;assistantMemoryDialog=false;navigate("live");assistantSetup=true}){Text("继续事项")}
+                        }
+                    }
+                }
+            },confirmButton={TextButton(onClick={assistantMemoryDialog=false}){Text("完成")}})
+        }
+        assistantEditMemory?.let{change->
+            var title by remember(change){mutableStateOf(change.title)}
+            var body by remember(change){mutableStateOf(change.body)}
+            var kind by remember(change){mutableStateOf(change.kind)}
+            AlertDialog(onDismissRequest={assistantEditMemory=null},title={Text(if(change.action=="delete")"删除记忆？" else "编辑记忆")},text={
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(change.action=="delete")Text(change.title+"\n删除此记忆不会删除原始私人会话及传译记录。")
+                    else{
+                        Row{for(k in listOf("背景","事件","事项"))TextButton(onClick={kind=k}){Text(k,color=if(kind==k)scheme.primary else scheme.onSurfaceVariant)}}
+                        OutlinedTextField(title,{title=it.take(100)},label={Text("标题")})
+                        OutlinedTextField(body,{body=it.take(2000)},label={Text("内容")},minLines=3,maxLines=5)
+                    }
+                }
+            },confirmButton={TextButton(enabled=change.action=="delete"||title.isNotBlank()&&body.isNotBlank(),onClick={
+                cancelPrivateAssistant();assistantProposal=null
+                if(applyAssistantMemory(change.copy(title=title,body=body,kind=kind,source="用户手动编辑")))assistantEditMemory=null
+            }){Text("确认")}},dismissButton={TextButton(onClick={assistantEditMemory=null}){Text("取消")}})
+        }
+    }
+
     @Composable private fun LivePage(){
         val items=current?.items.orEmpty()
         val draft=partial
@@ -1367,7 +1706,20 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(items.size,draft?.text,pending){
             if(following)list.scrollToItem(total-1)
         }
+        LaunchedEffect(current?.time,items,assistantAdaptive,assistantDelegate,assistantGoal,assistantGoalRevision,assistantForeground,cloud,networkConnected,api,nativeLanguage,partnerLanguage,pending,finishing){
+            cancelLiveAssistant()
+            if(assistantAvailable() && (assistantAdaptive||assistantDelegate) && pending==0 && !finishing){
+                val last=items.lastOrNull{it.soundEvent.isBlank()&&!it.photoInput}
+                if(assistantDelegate&&assistantOpening){
+                    delay(300);assistantOpening=false;requestLiveAssistant()
+                }else if(last!=null&&!last.assistantInput&&last.translated.isNotBlank()&&last.language==partnerLanguage){
+                    delay(650)
+                    requestLiveAssistant()
+                }
+            }
+        }
         Column(Modifier.fillMaxSize()){
+            AssistantModeBar()
             Row(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                 var sourceMenu by remember{mutableStateOf(false)}
                 Box{
@@ -1422,6 +1774,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            AssistantSuggestionBar(onAccepted={following=true})
             QuickInputBar(onSent={following=true})
             val scheme=MaterialTheme.colorScheme
             Row(Modifier.fillMaxWidth().padding(top=8.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -1505,7 +1858,7 @@ class MainActivity : ComponentActivity() {
         if((!recording&&current?.time!=quickOnlySession)||current==null){
             if(pending!=0)return false
             val id=maxOf(now,(sessions.maxOfOrNull{it.time}?:0L)+1L)
-            current=Session("会话 "+java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(java.util.Date(id)),emptyList(),time=id)
+            current=Session("会话 "+java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(java.util.Date(id)),emptyList(),time=id,assistantTaskId=if(assistantDelegate)assistantTaskId else 0)
             quickOnlySession=id
             playbackOrder.clear()
             captureStatus="就绪"
@@ -1522,7 +1875,7 @@ class MainActivity : ComponentActivity() {
         val reuse=previous!=null&&quickOnlySession==previous.time
         if(!reuse&&pending!=0){active.set(false);return}
         val started=if(reuse)previous!!.time else maxOf(System.currentTimeMillis(),(sessions.maxOfOrNull{it.time}?:0L)+1L)
-        if(!reuse)current=Session("会话 "+java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(java.util.Date(started)),emptyList(),time=started)
+        if(!reuse)current=Session("会话 "+java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(java.util.Date(started)),emptyList(),time=started,assistantTaskId=if(assistantDelegate)assistantTaskId else 0)
         CaptureService.stopRequested = { runOnUiThread { stopCapture() } }
         try { startForegroundService(android.content.Intent(this,CaptureService::class.java)) }
         catch(e:Exception) { current=previous;active.set(false); CaptureService.stopRequested=null; captureStatus="无法启动录音服务：${e.message}"; return }
@@ -2296,7 +2649,18 @@ class MainActivity : ComponentActivity() {
         android.util.Log.d("InterpreterTTS","speak language="+code+" result="+result)
         if(result!=TextToSpeech.SUCCESS){autoSpeak=false;ttsNotice="无法开始朗读，请检查语音引擎。"}
     }
+    override fun onStart(){
+        super.onStart();assistantForeground=true
+    }
+    override fun onStop(){
+        assistantForeground=false
+        cancelLiveAssistant();cancelPrivateAssistant()
+        if(assistantDelegate)assistantDelegate=false
+        assistantOpening=false
+        super.onStop()
+    }
     override fun onDestroy(){
+        cancelLiveAssistant();cancelPrivateAssistant();assistantWorker.shutdownNow();assistantPrivateWorker.shutdownNow()
         connectivityCallback?.let{cb->runCatching{connectivityManager?.unregisterNetworkCallback(cb)}}
         connectivityCallback=null;connectivityManager=null
         if(isFinishing){stopCapture();photoVisionWorker.shutdownNow()};super.onDestroy()
