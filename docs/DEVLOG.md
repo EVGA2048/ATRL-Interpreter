@@ -2,9 +2,12 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Open directly to interpreting, with a four-tab layout, a mode sheet, full-screen translations and a live recording strip. Use a warning triangle for offline operation.
+
 - Private assistant, local SQLite memories with confirmed edits, task-linked conversations, optional adaptive suggestions and delegated conversation with explicit adoption.
 - Independent bounded tool calling and cancellation, no automatic speech.
-- See [Assistant architecture and limitations](ASSISTANT.md). Debug build, 45 JVM tests; device/API verification pending.
+- Private chat can retrieve older messages and search the full interpreting archive with explicit archive access. Added recent sessions, contextual excerpts and pagination.
+- See [Assistant architecture and limitations](ASSISTANT.md). Debug build and 55 JVM tests passed. Verified installation and launch on VOG-AL00. End-to-end testing remains pending.
 
 ## 0.6.29
 
