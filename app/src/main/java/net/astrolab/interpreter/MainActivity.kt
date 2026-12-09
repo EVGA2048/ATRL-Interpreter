@@ -692,9 +692,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 "chat_history"->{
-                    drawArc(color,-90f,303f,false,Offset(w*.14f,h*.14f),Size(w*.72f,h*.72f),style=Stroke(st,cap=StrokeCap.Round))
-                    line(.14f,.20f,.14f,.50f);line(.14f,.50f,.42f,.50f)
-                    line(.50f,.28f,.50f,.51f);line(.50f,.51f,.67f,.60f)
+                    // Open history clock, with the returning arc ending at the arrow vertex.
+                    outline(Path().apply{
+                        arcTo(androidx.compose.ui.geometry.Rect(w*.125f,h*.125f,w*.875f,h*.875f),
+                            180f,-315f,true)
+                        lineTo(w*.125f,h*.333f)
+                    })
+                    outline(Path().apply{
+                        moveTo(w*.125f,h*.125f)
+                        lineTo(w*.125f,h*.333f)
+                        lineTo(w*.333f,h*.333f)
+                    })
+                    outline(Path().apply{
+                        moveTo(w*.5f,h*.292f)
+                        lineTo(w*.5f,h*.5f)
+                        lineTo(w*.667f,h*.583f)
+                    })
                 }
                 "new_chat"->{
                     outline(Path().apply{moveTo(w*.55f,h*.14f);lineTo(w*.20f,h*.14f);quadraticTo(w*.11f,h*.14f,w*.11f,h*.23f);lineTo(w*.11f,h*.81f);quadraticTo(w*.11f,h*.89f,w*.20f,h*.89f);lineTo(w*.78f,h*.89f);quadraticTo(w*.87f,h*.89f,w*.87f,h*.80f);lineTo(w*.87f,h*.47f)})

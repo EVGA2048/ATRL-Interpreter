@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 51: redraw assistant history clock and join the returning arc to its arrow vertex; no conversation or database changes.
+
 - Build 50: independent assistant conversations with history, title search, rename/delete, transactional legacy database migration, persistent last selection, paged message display, shared confirmed memory and bounded per-conversation context.
 
 - Build 49: hide grant balance, persist configurable CNY/USD low-balance thresholds, conditional toolbar wallet warning and foreground balance refresh every two minutes.
