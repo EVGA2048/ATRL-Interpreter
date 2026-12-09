@@ -2,12 +2,11 @@
 
 ## 0.7.0 (assistant experiment)
 
-- Open directly to standalone translation with camera translation; keep adaptive conversation independent, with optional AI assistance and delegated conversation. Use opposed text lines with a half-turn arrow for face-to-face rotation, and a shared Wi-Fi glyph with an orange exclamation mark for local mode.
-
-- Private assistant, local SQLite memories with confirmed edits, task-linked conversations, optional adaptive suggestions and delegated conversation with explicit adoption.
-- Independent bounded tool calling and cancellation, no automatic speech.
-- Private chat can retrieve older messages and search the full interpreting archive with explicit archive access. Added recent sessions, contextual excerpts and pagination.
-- See [Assistant architecture and limitations](ASSISTANT.md). Debug build and 55 JVM tests passed. The prior experiment launched on VOG-AL00; the corrected navigation build passes 55 tests but needs device installation approval and end-to-end testing.
+- Independent standalone text/photo translation and bidirectional conversation, named 对话.
+- Removed live AI suggestions, polishing and delegated conversation; private assistant, memory and historical search remain.
+- Spotify-inspired compact conversation controls with real pause/resume of the same session and explicit end; simplified navigation and typography.
+- Shared Wi-Fi connectivity glyph and face-to-face rotation icon.
+- See [Assistant architecture and limitations](ASSISTANT.md).
 
 ## 0.6.29
 
