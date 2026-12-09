@@ -100,7 +100,7 @@ internal class AssistantEngine {
         }finally{cancel.detach();c.disconnect()}
     }
     fun run(api:ApiConfig,privateChat:Boolean,context:String,chat:List<AssistantMessage>,memories:List<AssistantMemory>,
-            sessions:List<Session>?,native:String,partner:String,goal:String,cancel:AssistantCancellation):AssistantResult{
+            sessions:List<Session>?,native:String,partner:String,goal:String,cancel:AssistantCancellation,onStage:(String)->Unit={}):AssistantResult{
         val archiveInstruction=if(sessions==null)
             "Interpreting archive access is off. If requested, explain how to enable 助手选项 → 私人助手可搜索历史会话. Do not say the archive is empty."
         else "For requests about prior interpreting sessions call search_conversations. For the latest conversation use {}. If topic search fails retry shorter keywords. Distinguish excerpts from full transcripts. Local date: ${java.time.LocalDate.now()}."
@@ -119,6 +119,7 @@ internal class AssistantEngine {
         }
         repeat(4){
             cancel.check()
+            onStage("正在生成回复")
             val msg=request(api,messages,tools,cancel)
             val calls=msg.optJSONArray("tool_calls")
             val content=msg.optString("content").takeUnless{it=="null"}.orEmpty().take(6000)
@@ -129,6 +130,13 @@ internal class AssistantEngine {
                 cancel.check()
                 val call=calls.getJSONObject(i);val fn=call.getJSONObject("function")
                 val args=JSONObject(fn.getString("arguments"));val name=fn.getString("name")
+                onStage(when(name){
+                    "search_memory"->"正在查找记忆"
+                    "search_private_chat"->"正在查找聊天记录"
+                    "search_conversations"->"正在查找传译记录"
+                    "propose_memory_change"->"正在整理记忆变更"
+                    else->"正在处理请求"
+                })
                 val result=when(name){
                     "search_memory"->JSONArray(relevantMemory(args.optString("query").take(500),memories).map{m->JSONObject().put("id",m.id).put("revision",m.revision).put("kind",m.kind).put("title",m.title).put("body",m.body).put("source",m.source)}).toString()
                     "search_private_chat"->if(!privateChat)"not permitted" else {
