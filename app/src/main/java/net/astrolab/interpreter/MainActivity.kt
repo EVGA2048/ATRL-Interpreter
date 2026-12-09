@@ -166,10 +166,10 @@ class MainActivity : ComponentActivity() {
     private var networkConnected by mutableStateOf(false)
     private var connectivityManager:android.net.ConnectivityManager?=null
     private var connectivityCallback:android.net.ConnectivityManager.NetworkCallback?=null
-    private var page by mutableStateOf("live")
+    private var page by mutableStateOf("text")
     private var message by mutableStateOf("")
     private var draft by mutableStateOf("")
-    private var direction by mutableStateOf("Auto")
+    private var direction by mutableStateOf("Russian")
     private var textResult by mutableStateOf<Segment?>(null)
     private var textBusy by mutableStateOf(false)
     private var terms by mutableStateOf(listOf<Term>())
@@ -294,7 +294,7 @@ class MainActivity : ComponentActivity() {
                             val inset=if(wide)32.dp else 22.dp
                             val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
                             val title=when(page){
-                                "live"->"传译"; "text"->"翻译"; "assistant"->"助手"; "notes"->"资料库"
+                                "live"->"自适应对话"; "text"->"翻译"; "assistant"->"助手"; "notes"->"资料库"
                                 "terms"->"词库"; "remote"->"远程输入"; "settings"->"设置"; else->"会话"
                             }
                             Row(Modifier.fillMaxWidth().padding(start=if(parent==null)inset else 6.dp,end=10.dp,
@@ -347,7 +347,7 @@ class MainActivity : ComponentActivity() {
                             if(!keyboardVisible&&page !in listOf("settings","detail")){
                                 HorizontalDivider(color=scheme.outline.copy(alpha=.55f))
                                 Row(Modifier.fillMaxWidth().background(scheme.surfaceVariant.copy(alpha=.42f)).padding(vertical=4.dp)){
-                                    for((id,label) in listOf("live" to "传译","text" to "翻译","assistant" to "助手","notes" to "资料库")){
+                                    for((id,label) in listOf("text" to "翻译","live" to "自适应对话","assistant" to "助手","notes" to "资料库")){
                                         val activeTab=page==id||parent==id
                                         val color by animateColorAsState(if(activeTab)scheme.primary else scheme.onSurfaceVariant,tween(160),label="tab")
                                         Column(Modifier.weight(1f).heightIn(min=if(compact)44.dp else 58.dp).semantics{selected=activeTab}.clickable{if(page!=id)navigate(id)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -409,18 +409,7 @@ class MainActivity : ComponentActivity() {
         val color=if(invertedTranslation)scheme.primary else scheme.onSurface
         IconToggleButton(checked=invertedTranslation,onCheckedChange={invertedTranslation=it},
             modifier=Modifier.semantics{contentDescription="面对面显示"}){
-            Box(Modifier.size(32.dp),
-                contentAlignment=Alignment.Center){
-                Canvas(Modifier.size(23.dp)){
-                    val w=size.width;val h=size.height;val stroke=1.7.dp.toPx()
-                    val p=Path().apply{moveTo(w*.22f,h*.31f);lineTo(w*.76f,h*.31f);lineTo(w*.61f,h*.16f)}
-                    drawPath(p,color,style=Stroke(stroke,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round))
-                    val q=Path().apply{moveTo(w*.78f,h*.69f);lineTo(w*.24f,h*.69f);lineTo(w*.39f,h*.84f)}
-                    drawPath(q,color,style=Stroke(stroke,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round))
-                    drawLine(color,Offset(w*.76f,h*.31f),Offset(w*.76f,h*.49f),stroke,StrokeCap.Round)
-                    drawLine(color,Offset(w*.24f,h*.69f),Offset(w*.24f,h*.51f),stroke,StrokeCap.Round)
-                }
-            }
+            NavGlyph("face_flip",color,Modifier.size(27.dp))
         }
     }
     @Composable private fun BalanceMonitor(){
@@ -500,7 +489,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private var previousPage="live"
+    private var previousPage="text"
     private fun navigate(to:String){
         if(page=="live"&&to!="live"){cancelLiveAssistant();assistantDelegate=false;assistantOpening=false}
         if(page=="assistant"&&to!="assistant"){assistantOptions=false;cancelPrivateAssistant()}
@@ -523,23 +512,27 @@ class MainActivity : ComponentActivity() {
                 moveTo(points[0].first*w,points[0].second*h);points.drop(1).forEach{lineTo(it.first*w,it.second*h)};if(close)close()
             }
             when(id){
-                "network"->{
-                    drawCircle(color,w*.43f,style=Stroke(st))
-                    drawOval(color,Offset(w*.32f,h*.07f),Size(w*.36f,h*.86f),style=Stroke(st))
-                    line(.08f,.5f,.92f,.5f)
+                "network","offline"->{
+                    // Common Wi-Fi silhouette; the warning belongs to the same connectivity glyph.
+                    val offline=id=="offline"
+                    outline(Path().apply{moveTo(w*.08f,h*.32f);quadraticTo(w*.50f,-h*.04f,w*.92f,h*.32f)})
+                    outline(Path().apply{moveTo(w*.23f,h*.49f);quadraticTo(w*.50f,h*.25f,w*.77f,h*.49f)})
+                    if(offline){
+                        outline(Path().apply{moveTo(w*.36f,h*.65f);quadraticTo(w*.44f,h*.57f,w*.53f,h*.61f)})
+                        drawCircle(color,w*.055f,Offset(w*.50f,h*.83f))
+                        line(.84f,.54f,.84f,.73f)
+                        drawCircle(color,w*.045f,Offset(w*.84f,h*.88f))
+                    }else{
+                        outline(Path().apply{moveTo(w*.36f,h*.65f);quadraticTo(w*.50f,h*.52f,w*.64f,h*.65f)})
+                        drawCircle(color,w*.065f,Offset(w*.50f,h*.83f))
+                    }
                 }
-                "offline"->{
-                    outline(Path().apply{
-                        moveTo(.43f*w,.15f*h)
-                        quadraticTo(.50f*w,.03f*h,.57f*w,.15f*h)
-                        lineTo(.94f*w,.79f*h)
-                        quadraticTo(1f*w,.91f*h,.86f*w,.91f*h)
-                        lineTo(.14f*w,.91f*h)
-                        quadraticTo(0f,.91f*h,.06f*w,.79f*h)
-                        close()
-                    })
-                    line(.50f,.37f,.50f,.59f)
-                    drawCircle(color,w*.046f,Offset(.5f*w,.74f*h))
+                "face_flip"->{
+                    // Two opposed text blocks, with a half-turn arrow on the right.
+                    line(.12f,.20f,.56f,.20f);line(.27f,.32f,.56f,.32f)
+                    line(.12f,.68f,.41f,.68f);line(.12f,.80f,.56f,.80f)
+                    outline(Path().apply{moveTo(w*.68f,h*.22f);cubicTo(w*.98f,h*.22f,w*.98f,h*.76f,w*.68f,h*.76f)})
+                    line(.68f,.76f,.82f,.63f);line(.68f,.76f,.82f,.89f)
                 }
                 "back"->{line(.66f,.14f,.30f,.5f);line(.30f,.5f,.66f,.86f)}
                 "down"->{line(.2f,.36f,.5f,.65f);line(.5f,.65f,.8f,.36f)}
@@ -617,12 +610,12 @@ class MainActivity : ComponentActivity() {
     @Composable private fun LanguageMenu(){
         var expanded by remember{mutableStateOf(false)}
         val detected=mixedCode(draft,engine.detectText(draft))
-        val labels=mapOf("Auto" to "自动选择目标语言","Chinese" to "简体中文","Russian" to "俄语","English" to "英语")
+        val labels=mapOf("Chinese" to "简体中文","Russian" to "俄语","English" to "英语")
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
             Text(if(detected.isBlank())"检测语言" else languageName(detected),color=MaterialTheme.colorScheme.primary,fontSize=16.sp,fontWeight=FontWeight.Medium)
             Text("→",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=20.sp)
             Box {
-                TextButton(onClick={expanded=true}){Text((if(direction=="Auto" && detected.isBlank()) "目标语言" else languageName(if(direction=="Auto")conversationTarget(detected,draft,nativeLanguage,partnerLanguage) else engine.targetFor(detected,direction)))+" ▾",fontSize=16.sp)}
+                TextButton(onClick={expanded=true}){Text(languageName(engine.targetFor(detected,direction))+" ▾",fontSize=16.sp)}
                 DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
                     labels.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={direction=id;textResult=null;expanded=false})}
                 }
@@ -647,9 +640,6 @@ class MainActivity : ComponentActivity() {
                     }
                     IconButton(onClick={focus.clearFocus();keyboard?.hide();openPhoto()},enabled=!photoBusy){
                         NavGlyph("camera",scheme.primary,Modifier.size(23.dp).semantics{contentDescription="拍照翻译"})
-                    }
-                    IconButton(onClick={focus.clearFocus();keyboard?.hide();navigate("live")}){
-                        NavGlyph("mic",scheme.primary,Modifier.size(23.dp).semantics{contentDescription="语音传译"})
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick={focus.clearFocus();keyboard?.hide();translateTyped()},enabled=draft.isNotBlank()&&!textBusy,shape=RoundedCornerShape(12.dp),modifier=Modifier.height(44.dp),contentPadding=PaddingValues(horizontal=24.dp)){
@@ -936,7 +926,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun openPhoto(){
         if(photoBusy)return
-        photoSessionId=if(recording)current?.time else null
+        photoSessionId=null
         resetPhoto();photoDialog=true
         cameraGranted=androidx.core.content.ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED
         if(!cameraGranted)cameraPermission.launch(Manifest.permission.CAMERA)
@@ -955,7 +945,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun capturePhoto(frame:android.graphics.Bitmap){
         if(photoBusy||photoBitmap!=null){frame.recycle();return}
-        val sessionId=if(recording)current?.time else null
+        val sessionId:Long?=null
         photoSessionId=sessionId
         val time=System.currentTimeMillis()
         val config=api;val online=cloud&&networkConnected&&config.key.isNotBlank()
@@ -1193,7 +1183,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun process(raw:String,config:ApiConfig,online:Boolean,dir:String,speech:Boolean,context:List<Segment>,glossary:List<Term>,source:String=mixedCode(raw,engine.detectText(raw)),onLocal:((Segment)->Unit)?=null):Pair<Segment,List<Term>> {
         val lang=source.ifBlank{engine.detectText(raw)}
-        val target=if(dir=="Auto")conversationTarget(lang,raw,nativeLanguage,partnerLanguage) else engine.targetFor(lang,dir)
+        val target=engine.targetFor(lang,dir)
         val base=Segment(raw,language=lang,target=target)
         val local=runCatching{engine.offline(raw,lang,target,glossary=glossary)}
         if(local.isSuccess)onLocal?.invoke(base.copy(translated=local.getOrThrow()))
@@ -1314,7 +1304,7 @@ class MainActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={expanded=false}){NavGlyph("close",scheme.onSurface,Modifier.size(26.dp).semantics{contentDescription="关闭"})}
                         Spacer(Modifier.weight(1f))
-                        IconButton(onClick={flipped=!flipped}){NavGlyph("swap",scheme.primary,Modifier.size(26.dp).semantics{contentDescription="旋转译文"})}
+                        IconButton(onClick={flipped=!flipped}){NavGlyph("face_flip",scheme.primary,Modifier.size(26.dp).semantics{contentDescription="旋转译文 180 度"})}
                         IconButton(onClick={speak(s.translated,s.target)}){NavGlyph("speaker",scheme.primary,Modifier.size(25.dp).semantics{contentDescription="朗读"})}
                     }
                     Box(Modifier.weight(1f).fillMaxWidth().rotate(if(flipped)180f else 0f),contentAlignment=Alignment.Center){
@@ -1360,7 +1350,7 @@ class MainActivity : ComponentActivity() {
             if(live&&s.assistantInput)Text("助手发言",fontSize=13.sp,color=scheme.primary)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.weight(1f)){
-            if(s.assistantInput)Text(s.raw,color=rawColor,fontSize=16.sp,modifier=Modifier.rotate(originalRotation))
+            if(s.assistantInput)Text(s.raw,color=scheme.primary,fontSize=16.sp,modifier=Modifier.rotate(originalRotation))
             else if(showRaw)SelectionContainer{Text(s.raw,fontSize=16.sp,lineHeight=24.sp,color=rawColor,modifier=Modifier.fillMaxWidth().rotate(originalRotation))}
             else if(s.corrected.isNotBlank()||s.raw.isNotBlank()){
                 val displayed=s.corrected.ifBlank{s.raw}
@@ -1376,7 +1366,7 @@ class MainActivity : ComponentActivity() {
             }
             AnimatedVisibility(visible=done,enter=fadeIn(tween(220))+expandVertically(tween(180),expandFrom=Alignment.Top)){
                 val ink=if(!live||latest)scheme.primary else scheme.onSurface
-                if(s.assistantInput)Text(s.translated,color=ink,fontSize=25.sp,lineHeight=33.sp,modifier=Modifier.rotate(translatedRotation))
+                if(s.assistantInput)Text(s.translated,color=scheme.primary,fontSize=25.sp,lineHeight=33.sp,modifier=Modifier.rotate(translatedRotation))
                 else EditableCaption(s.translated,s.translationBeforeEdit,ink,if(live)25 else 20,if(live)34 else 29,false,rotation=translatedRotation){range->
                     sentenceEdit=SentenceEdit(sessionId,index,false,s.translated,range)
                 }
@@ -1488,7 +1478,7 @@ class MainActivity : ComponentActivity() {
     private val assistantPrivateWorker=Executors.newSingleThreadExecutor()
     private var liveAssistantCall:AssistantCancellation?=null
     private var privateAssistantCall:AssistantCancellation?=null
-    private var assistantAdaptive by mutableStateOf(false)
+    private var assistantSuggestions by mutableStateOf(false)
     private var assistantDelegate by mutableStateOf(false)
     private var assistantGoal by mutableStateOf("")
     private var assistantTaskId by mutableStateOf(0L)
@@ -1529,7 +1519,7 @@ class MainActivity : ComponentActivity() {
     }
     private fun requestLiveAssistant(polish:Boolean=false){
         if(page!="live"||!assistantAvailable()||finishing||pending>0)return
-        if(!polish&&!assistantAdaptive&&!assistantDelegate)return
+        if(!polish&&!assistantSuggestions&&!assistantDelegate)return
         cancelLiveAssistant();loadAssistant()
         val snapshot=current
         val lines=snapshot?.items.orEmpty().filter{it.soundEvent.isBlank()&&!it.photoInput&&it.translated.isNotBlank()}.takeLast(16)
@@ -1662,7 +1652,7 @@ class MainActivity : ComponentActivity() {
     @Composable private fun AssistantModeBar(){
         val scheme=MaterialTheme.colorScheme
         var open by remember{mutableStateOf(false)}
-        val mode=when{assistantDelegate->"委托交流";assistantAdaptive->"自适应对话";else->"基础传译"}
+        val mode=if(assistantDelegate)"委托交流" else "自适应对话"
         val recognitionMode=when{chineseRecognition->"中文优先";mixedRecognition->"中英俄混合";russianStreaming->"俄语实时";else->"自动识别"}
         HorizontalDivider(color=scheme.outline.copy(alpha=.55f))
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -1705,9 +1695,8 @@ class MainActivity : ComponentActivity() {
                         if(checked)Text("✓",color=ink,fontSize=19.sp)
                     }
                 }
-                option("mic","基础传译",mode=="基础传译"){assistantDelegate=false;assistantAdaptive=false;cancelLiveAssistant()}
-                option("live","自适应对话",mode=="自适应对话"){
-                    if(assistantAdaptive){assistantDelegate=false;cancelLiveAssistant()}else assistantConsent=true
+                option("live","自适应对话",!assistantDelegate){
+                    assistantDelegate=false;assistantOpening=false;cancelLiveAssistant()
                 }
                 option("assistant","委托交流",assistantDelegate){assistantSetupDraft=assistantGoal;assistantSetup=true}
                 HorizontalDivider(Modifier.padding(vertical=12.dp),color=scheme.outline)
@@ -1723,15 +1712,15 @@ class MainActivity : ComponentActivity() {
             Surface(color=scheme.primary.copy(alpha=.08f),shape=RoundedCornerShape(10.dp)){
                 Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
-                        Text(if(assistantAvailable())"委托进行中" else "委托已暂停",color=scheme.primary,fontSize=12.sp,fontWeight=FontWeight.Medium)
+                        Text(if(assistantAvailable())"AI 介入中" else "AI 介入暂停 · 离线",color=scheme.primary,fontSize=12.sp,fontWeight=FontWeight.Medium)
                         Text(assistantGoal,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,color=scheme.onSurfaceVariant)
                     }
                     TextButton(onClick={assistantSetupDraft=assistantGoal;assistantSetup=true}){Text("修改")}
-                    TextButton(onClick={assistantDelegate=false;cancelLiveAssistant()}){Text("接管")}
+                    TextButton(onClick={assistantDelegate=false;cancelLiveAssistant()}){Text("返回自适应")}
                 }
             }
         }
-        if(assistantConsent)AlertDialog(onDismissRequest={assistantConsent=false},title={Text("启用 AI 对话协助")},text={Text("已完成的近期对话将发送至当前 API 以生成建议。只有你点击采用后才会进入对话记录。")},confirmButton={TextButton(onClick={assistantConsent=false;assistantDelegate=false;assistantAdaptive=true;cancelLiveAssistant()}){Text("启用")}},dismissButton={TextButton(onClick={assistantConsent=false}){Text("取消")}})
+        if(assistantConsent)AlertDialog(onDismissRequest={assistantConsent=false},title={Text("启用 AI 对话协助")},text={Text("已完成的近期对话将发送至当前 API 以生成建议。只有你点击采用后才会进入对话记录。")},confirmButton={TextButton(onClick={assistantConsent=false;assistantDelegate=false;assistantSuggestions=true;cancelLiveAssistant()}){Text("启用")}},dismissButton={TextButton(onClick={assistantConsent=false}){Text("取消")}})
         if(assistantSetup){
             var rememberTask by remember{mutableStateOf(assistantTaskId>0)}
             AlertDialog(onDismissRequest={assistantSetup=false},title={Text("交流目的")},text={
@@ -1757,7 +1746,7 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun AssistantSuggestionBar(onAccepted:()->Unit){
         val scheme=MaterialTheme.colorScheme
-        if(assistantReply==null&&(assistantAdaptive||assistantDelegate||assistantBusy||assistantStatus.isNotBlank())){
+        if(assistantReply==null&&(assistantSuggestions||assistantDelegate||assistantBusy||assistantStatus.isNotBlank())){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(if(assistantBusy)"助手分析中" else if(!assistantAvailable())"助手需要联网及 API" else assistantStatus,
                     modifier=Modifier.weight(1f),fontSize=12.sp,color=scheme.onSurfaceVariant)
@@ -1767,10 +1756,10 @@ class MainActivity : ComponentActivity() {
             TextButton(onClick={requestLiveAssistant(true)},enabled=assistantAvailable()&&pending==0){Text("帮我润色",fontSize=12.sp)}
         }
         assistantReply?.let{r->
-            Surface(Modifier.fillMaxWidth().padding(bottom=4.dp),color=scheme.background){
+            Surface(Modifier.fillMaxWidth().padding(bottom=4.dp),shape=RoundedCornerShape(12.dp),color=scheme.primary.copy(alpha=.08f)){
                 Column(Modifier.heightIn(max=210.dp).verticalScroll(rememberScrollState()).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        Text(if(assistantDelegate)"建议发言" else "建议回复",color=scheme.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
+                        Text(if(assistantDelegate)"助手建议发言" else "你可能想说：",color=scheme.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
                         TextButton(onClick={assistantReply=null},contentPadding=PaddingValues(0.dp)){Text("忽略",fontSize=12.sp)}
                     }
                     Column(Modifier.fillMaxWidth().clickable(enabled=pending==0&&!finishing){if(adoptAssistant(r))onAccepted()},verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -1796,7 +1785,7 @@ class MainActivity : ComponentActivity() {
             Surface(shape=corner,color=scheme.surface){
                 Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(assistantGoal,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                    TextButton(onClick={navigate("live")}){Text("返回传译")}
+                    TextButton(onClick={navigate("live")}){Text("返回自适应对话")}
                 }
             }
         }
@@ -1914,9 +1903,9 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(items.size,draft?.text,pending){
             if(following)list.scrollToItem(total-1)
         }
-        LaunchedEffect(current?.time,items,assistantAdaptive,assistantDelegate,assistantGoal,assistantGoalRevision,assistantForeground,cloud,networkConnected,api,nativeLanguage,partnerLanguage,pending,finishing){
+        LaunchedEffect(current?.time,items,assistantSuggestions,assistantDelegate,assistantGoal,assistantGoalRevision,assistantForeground,cloud,networkConnected,api,nativeLanguage,partnerLanguage,pending,finishing){
             cancelLiveAssistant()
-            if(assistantAvailable() && (assistantAdaptive||assistantDelegate) && pending==0 && !finishing){
+            if(assistantAvailable() && (assistantSuggestions||assistantDelegate) && pending==0 && !finishing){
                 val last=items.lastOrNull{it.soundEvent.isBlank()&&!it.photoInput}
                 if(assistantDelegate&&assistantOpening){
                     delay(300);assistantOpening=false;requestLiveAssistant()
@@ -1991,8 +1980,17 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(5.dp))
                         Text(if(finishing)"整理中" else if(recording)"结束传译" else "开始传译",fontWeight=FontWeight.SemiBold,color=buttonColor,fontSize=15.sp)
                     }
-                    IconButton(onClick={openPhoto()},enabled=!photoBusy&&!finishing,modifier=Modifier.weight(1f).height(62.dp)){
-                        NavGlyph("camera",LocalContentColor.current,Modifier.size(27.dp).semantics{contentDescription="拍照翻译"})
+                    val assisted=assistantSuggestions||assistantDelegate
+                    Column(Modifier.weight(1f).heightIn(min=62.dp).clickable(enabled=!finishing){
+                        when{
+                            assistantDelegate->{assistantDelegate=false;assistantOpening=false;cancelLiveAssistant()}
+                            assistantSuggestions->{assistantSuggestions=false;cancelLiveAssistant()}
+                            else->assistantConsent=true
+                        }
+                    }.semantics{contentDescription=if(assistantDelegate)"返回自适应对话" else if(assistantSuggestions)"关闭 AI 对话协助" else "开启 AI 对话协助"},
+                        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        NavGlyph("assistant",if(assisted)scheme.primary else scheme.onSurface,Modifier.size(27.dp))
+                        Text(if(assistantDelegate)"接管" else "AI 协助",fontSize=12.sp,color=if(assisted)scheme.primary else scheme.onSurfaceVariant)
                     }
                 }
             }
