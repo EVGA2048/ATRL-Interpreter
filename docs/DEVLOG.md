@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 45: Vellum appearance, cached procedural paper grain, selective translucent frosted surfaces, light/dark palette and persisted solid-theme fallback. No real-time backdrop blur.
+
 - Build 44: private assistant chat redesign, Markdown subset, copy replies and code, actual tool-stage indicator, retry incomplete requests without duplicating user messages, manual follow mode, unified message composer and confirmed new chat.
 
 - Build 43: optically aligned top controls with press/rotation feedback; direct conversation language selection while paused or via pause-and-drain confirmation; unified settings language policy and stacked API fields, compact section spacing, actual version display.
