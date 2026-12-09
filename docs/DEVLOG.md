@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 42: full-width keyboard entry above centered playback controls, end session in options, symmetric rotation arrows, coordinated typography and more compact assistant composer.
+
 - Build 41: coordinated tab ink and optical size transitions, compact press feedback without ripple or bounce, quick primary-page fades, and saved scroll state across navigation.
 
 - Build 40: lighter 26sp page titles, four unified navigation glyphs, compact icon-label spacing and neutral conversation empty state.
