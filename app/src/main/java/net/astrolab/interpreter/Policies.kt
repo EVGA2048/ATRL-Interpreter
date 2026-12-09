@@ -349,14 +349,24 @@ internal fun displayBalance(currency:String,amount:String):String {
     return when(currency){"CNY"->"¥"+value;"USD"->"$"+value;else->"$currency $value"}
 }
 
-/** Warn on confirmed insufficient funds or when every returned balance is below its threshold. */
-internal fun lowApiBalance(balance:AccountBalance?):Boolean {
+internal data class BalanceThresholds(val cny:String="5.00",val usd:String="1.00"){
+    fun forCurrency(currency:String)=when(currency){"CNY"->cny;"USD"->usd;else->null}
+}
+internal fun normalizeBalanceThreshold(value:String):String? {
+    val text=value.trim()
+    if(!Regex("[0-9]{1,7}(\\.[0-9]{0,2})?").matches(text))return null
+    val number=text.toBigDecimalOrNull()?:return null
+    if(number.signum()<0||number>java.math.BigDecimal("1000000"))return null
+    return number.setScale(2).toPlainString()
+}
+/** Warn on confirmed insufficient funds or when every returned balance is below its configured threshold. */
+internal fun lowApiBalance(balance:AccountBalance?,thresholds:BalanceThresholds=BalanceThresholds()):Boolean {
     if(balance==null)return false
     if(!balance.available)return true
     if(balance.amounts.isEmpty())return false
     return balance.amounts.all{item->
         val amount=item.total.toBigDecimalOrNull()?:return@all false
-        val limit=when(item.currency){"CNY"->java.math.BigDecimal("5");"USD"->java.math.BigDecimal("1");else->return@all false}
+        val limit=thresholds.forCurrency(item.currency)?.toBigDecimalOrNull()?:return@all false
         amount<limit
     }
 }

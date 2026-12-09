@@ -159,6 +159,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var balance by mutableStateOf<AccountBalance?>(null)
+    private var balanceThresholds by mutableStateOf(BalanceThresholds())
+    private var balanceThresholdDialog by mutableStateOf(false)
     private var balanceError by mutableStateOf("")
     private var balanceLoading by mutableStateOf(false)
     private var balanceTime by mutableStateOf<Long?>(null)
@@ -235,6 +237,7 @@ class MainActivity : ComponentActivity() {
         engine = Engine(applicationContext)
         observeConnectivity()
         archive = Archive(this); settings = ApiSettings(this)
+        balanceThresholds=runCatching{settings.loadBalanceThresholds()}.getOrDefault(BalanceThresholds())
         runCatching{remotePairStore.load()}.onSuccess{saved->
             saved?.let{remotePair=it.first;remoteHost=it.second;remoteConnectionStatus="已保存配对"}
         }.onFailure{remoteConnectionStatus="配对凭据读取失败，请重新配对";runCatching{remotePairStore.forget()}}
@@ -286,6 +289,7 @@ class MainActivity : ComponentActivity() {
                     if(photoDialog)PhotoPage()
                     photoViewer?.let{key(it){PhotoViewer(it)}}
                     if(balanceDialog)BalanceDetails()
+                    if(balanceThresholdDialog)BalanceThresholdDialog()
                     pendingPairChange?.let{PairChangeDialog(it)}
                     sentenceEdit?.let{request->key(request){SentenceEditDialog(request)}}
                     val parent=when(page){
@@ -326,7 +330,7 @@ class MainActivity : ComponentActivity() {
                                     fontWeight=FontWeight.Medium,lineHeight=(if(compact||parent!=null)26 else 32).sp,maxLines=1,modifier=Modifier.weight(1f),
                                     style=LocalTextStyle.current.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)))
                                 if(page=="live")TranslationFlipToggle()
-                                if(cloud&&balanceSupported&&lowApiBalance(balance)&&parent==null)BalanceWarningIcon()
+                                if(cloud&&balanceSupported&&api.key.isNotBlank()&&balanceError.isBlank()&&lowApiBalance(balance,balanceThresholds)&&parent==null)BalanceWarningIcon()
                                 if(page in listOf("text","live","remote"))ModeIndicator()
                                 if(page=="assistant"){
                                     IconButton(onClick={assistantMemoryDialog=true},modifier=Modifier.size(44.dp)){NavGlyph("terms",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="助手记忆"})}
@@ -444,29 +448,53 @@ class MainActivity : ComponentActivity() {
         }
     }
     @Composable private fun BalanceMonitor(){
-        // The composition lives at the app root, not inside the settings page.
         val config=api
-        val allowed=canQueryBalance
-        var lastAttempt by remember(config){mutableIntStateOf(-1)}
-        LaunchedEffect(config){balance=null;balanceError="";balanceTime=null;balanceLoading=false}
+        val allowed=canQueryBalance&&assistantForeground
+        LaunchedEffect(config){balance=null;balanceError="";balanceTime=null;balanceLoading=false;balanceDialog=false}
         LaunchedEffect(config,allowed,balanceRefresh){
-            if(!allowed||lastAttempt==balanceRefresh)return@LaunchedEffect
-            val attempt=balanceRefresh
-            balanceLoading=true;balanceError=""
-            try{
-                val result=withContext(Dispatchers.IO){engine.accountBalance(config)}
-                if(api==config&&canQueryBalance){
-                    balance=result;balanceTime=System.currentTimeMillis();lastAttempt=attempt
-                }
-            }catch(e:CancellationException){throw e}
-            catch(_:Exception){
-                if(api==config&&canQueryBalance){balanceError="无法查询余额";lastAttempt=attempt}
-            }finally{if(api==config)balanceLoading=false}
+            if(!allowed)return@LaunchedEffect
+            while(true){
+                balanceLoading=true
+                try{
+                    val result=withContext(Dispatchers.IO){engine.accountBalance(config)}
+                    if(api==config&&canQueryBalance&&assistantForeground){
+                        balance=result;balanceTime=System.currentTimeMillis();balanceError=""
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){
+                    if(api==config&&canQueryBalance){balanceError="无法查询余额"}
+                }finally{if(api==config)balanceLoading=false}
+                delay(120_000L)
+            }
         }
+    }
+    @Composable private fun BalanceThresholdDialog(){
+        var cny by remember{mutableStateOf(balanceThresholds.cny)}
+        var usd by remember{mutableStateOf(balanceThresholds.usd)}
+        var error by remember{mutableStateOf("")}
+        val validCny=normalizeBalanceThreshold(cny)
+        val validUsd=normalizeBalanceThreshold(usd)
+        AlertDialog(onDismissRequest={balanceThresholdDialog=false},title={Text("低余额提醒阈值")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("可用总余额低于对应币种的阈值时，在主页面顶部显示提醒。账户不可用时也会提示。",fontSize=14.sp,lineHeight=21.sp)
+                OutlinedTextField(cny,{cny=it.take(11);error=""},label={Text("人民币 (CNY)")},singleLine=true,
+                    isError=validCny==null,keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
+                OutlinedTextField(usd,{usd=it.take(11);error=""},label={Text("美元 (USD)")},singleLine=true,
+                    isError=validUsd==null,keyboardOptions=KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal))
+                Text("请输入 0–1000000，最多两位小数。设置为 0 可关闭该币种的低余额阈值提醒。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(error.isNotBlank())Text(error,fontSize=12.sp,color=MaterialTheme.colorScheme.error)
+            }
+        },confirmButton={TextButton(enabled=validCny!=null&&validUsd!=null,onClick={
+            val next=BalanceThresholds(validCny!!,validUsd!!)
+            runCatching{settings.saveBalanceThresholds(next)}.onSuccess{
+                balanceThresholds=next;balanceThresholdDialog=false
+                if(!lowApiBalance(balance,next))balanceDialog=false
+            }.onFailure{error="无法保存设置，请重试。"}
+        }){Text("保存")}},dismissButton={TextButton(onClick={balanceThresholdDialog=false}){Text("取消")}})
     }
     @Composable private fun BalanceWarningIcon(){
         val orange=if(isSystemInDarkTheme())Color(0xFFFFB568) else Color(0xFFB85C08)
-        IconButton(onClick={balanceDialog=true},modifier=Modifier.size(36.dp).semantics{contentDescription="API 余额不足"}){
+        IconButton(onClick={balanceDialog=true},modifier=Modifier.size(44.dp).semantics{contentDescription="API 余额较低"}){
             Canvas(Modifier.size(22.dp)){
                 val w=size.width;val h=size.height;val st=1.7.dp.toPx()
                 val line=Stroke(st,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
@@ -485,9 +513,14 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun BalanceDetails(){
         AlertDialog(onDismissRequest={balanceDialog=false},
-            title={Text("API 余额不足")},
+            title={Text(if(balance?.available==false)"API 账户不可用" else "API 余额较低")},
             text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                balance?.amounts?.forEach{item->Text(displayBalance(item.currency,item.total),fontSize=24.sp,fontWeight=FontWeight.Medium)}
+                balance?.amounts?.forEach{item->
+                    Text(displayBalance(item.currency,item.total),fontSize=24.sp,fontWeight=FontWeight.Medium)
+                    balanceThresholds.forCurrency(item.currency)?.let{limit->
+                        Text("提醒阈值 "+displayBalance(item.currency,limit),fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Text("请及时充值，以免影响联网翻译及会话纪要。")
                 balanceTime?.let{Text("上次更新 "+java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(java.util.Date(it)),
                     fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -2825,6 +2858,7 @@ class MainActivity : ComponentActivity() {
                         if(!next.endpoint.startsWith("https://")||next.model.isBlank()){
                             message="请输入有效的 HTTPS 地址和模型名称。"
                         }else runCatching{settings.save(next)}.onSuccess{
+                            if(api!=next){balance=null;balanceTime=null;balanceError="";balanceDialog=false}
                             api=next;edit=next;engine.resetCloud();focus.clearFocus();message="已保存。"
                         }.onFailure{message="无法保存配置，请重试。"}
                     }.padding(horizontal=16.dp,vertical=14.dp))
@@ -2835,7 +2869,7 @@ class MainActivity : ComponentActivity() {
                     !cloud->"启用网络模式后可查询余额。"
                     !networkConnected->"联网后更新余额。"
                     balanceError.isNotBlank()->"无法更新余额，请稍后重试。"
-                    lowApiBalance(balance)->"余额较低，请及时充值。"
+                    lowApiBalance(balance,balanceThresholds)->"余额较低，请及时充值。"
                     balanceTime!=null->"上次更新 "+java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(java.util.Date(balanceTime!!))
                     else->null
                 }){
@@ -2847,9 +2881,10 @@ class MainActivity : ComponentActivity() {
                         SettingsRow("可用余额",value=displayBalance(item.currency,item.total))
                         SettingsDivider()
                         SettingsRow("充值余额",value=displayBalance(item.currency,item.toppedUp))
-                        SettingsDivider()
-                        SettingsRow("赠金余额",value=displayBalance(item.currency,item.granted))
                     }
+                    SettingsDivider()
+                    SettingsRow("低余额提醒阈值",value=displayBalance("CNY",balanceThresholds.cny)+" / "+displayBalance("USD",balanceThresholds.usd),
+                        onClick={balanceThresholdDialog=true})
                     SettingsDivider()
                     Row(Modifier.fillMaxWidth().heightIn(min=46.dp).clickable(enabled=canQuery&&!balanceLoading){balanceRefresh++}
                         .padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){

@@ -248,6 +248,21 @@ class PoliciesTest {
         assertFalse(lowApiBalance(account("CNY" to "0","USD" to "10")))
         assertTrue(lowApiBalance(account("CNY" to "1","USD" to "0.2")))
     }
+    @Test fun customBalanceThresholdsAndExactBoundary(){
+        fun account(currency:String,total:String)=AccountBalance(true,listOf(BalanceAmount(currency,total,"0",total)))
+        val limits=BalanceThresholds("20.00","3.50")
+        assertTrue(lowApiBalance(account("CNY","19.99"),limits))
+        assertFalse(lowApiBalance(account("CNY","20"),limits))
+        assertTrue(lowApiBalance(account("USD","3.49"),limits))
+        assertFalse(lowApiBalance(account("USD","3.50"),limits))
+        assertFalse(lowApiBalance(account("USD","0"),BalanceThresholds("0","0")))
+    }
+    @Test fun balanceThresholdValidation(){
+        assertEquals("5.00",normalizeBalanceThreshold("5"))
+        assertEquals("0.10",normalizeBalanceThreshold("0.1"))
+        assertEquals("1000000.00",normalizeBalanceThreshold("1000000"))
+        for(invalid in listOf("","-1","NaN","1e3","1.234","1000001","abc"))assertNull(normalizeBalanceThreshold(invalid))
+    }
     @Test fun photoRecordsKeepSourceAndRemainEligibleForSummary(){
         val record=photoSegment("500 ₽","500卢布","ru","zh",120L,original="500 P",confidence=52)
         assertTrue(record.photoInput)

@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 49: hide grant balance, persist configurable CNY/USD low-balance thresholds, conditional toolbar wallet warning and foreground balance refresh every two minutes.
+
 - Build 48: center assistant composer text and send button, cloud/local-chip mode icons with distinct unavailable state, searchable flat date-grouped library and compact glossary rows.
 
 - Build 47: retire Vellum and backdrop sampling experiment after device feedback; restore Build 44 solid-color UI, retaining all assistant and conversation improvements. No user data migration or deletion.

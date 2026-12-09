@@ -36,6 +36,17 @@ class ApiSettings(context: Context) {
         val model = prefs.getString("model", "deepseek-flash")!!
         return ApiConfig(secret, endpoint, if (endpoint.trimEnd('/') == "https://api.deepseek.com" && model == "deepseek-chat") "deepseek-flash" else model)
     }
+    internal fun loadBalanceThresholds():BalanceThresholds {
+        val defaults=BalanceThresholds()
+        return BalanceThresholds(
+            normalizeBalanceThreshold(prefs.getString("balance_threshold_cny",defaults.cny).orEmpty())?:defaults.cny,
+            normalizeBalanceThreshold(prefs.getString("balance_threshold_usd",defaults.usd).orEmpty())?:defaults.usd)
+    }
+    internal fun saveBalanceThresholds(value:BalanceThresholds){
+        val cny=requireNotNull(normalizeBalanceThreshold(value.cny))
+        val usd=requireNotNull(normalizeBalanceThreshold(value.usd))
+        check(prefs.edit().putString("balance_threshold_cny",cny).putString("balance_threshold_usd",usd).commit())
+    }
     fun save(config: ApiConfig) {
         val editor = prefs.edit().putString("endpoint", config.endpoint).putString("model", config.model)
         if (config.key.isBlank()) editor.remove("secret") else {
