@@ -303,8 +303,9 @@ class MainActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth().padding(start=if(parent==null)inset else 6.dp,end=10.dp,
                                 top=if(compact)0.dp else 12.dp,bottom=if(compact)0.dp else 6.dp),verticalAlignment=Alignment.CenterVertically){
                                 if(parent!=null)IconButton(onClick={navigate(parent)}){NavGlyph("back",scheme.primary,Modifier.size(24.dp).semantics{contentDescription="返回"})}
-                                Text(title,fontSize=if(compact||parent!=null)22.sp else 30.sp,letterSpacing=(-.9).sp,
-                                    fontWeight=FontWeight.Bold,maxLines=1,modifier=Modifier.weight(1f))
+                                Text(title,fontSize=if(compact||parent!=null)21.sp else 26.sp,letterSpacing=0.sp,
+                                    fontWeight=FontWeight.Medium,lineHeight=32.sp,maxLines=1,modifier=Modifier.weight(1f),
+                                    style=LocalTextStyle.current.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)))
                                 if(page=="live")TranslationFlipToggle()
                                 if(cloud&&balanceSupported&&lowApiBalance(balance)&&parent==null)BalanceWarningIcon()
                                 if(page in listOf("text","live","remote"))ModeIndicator()
@@ -350,14 +351,17 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             if(!keyboardVisible&&page !in listOf("settings","detail")){
-                                Row(Modifier.fillMaxWidth().background(scheme.background).padding(vertical=4.dp)){
+                                HorizontalDivider(color=scheme.outline.copy(alpha=.42f),thickness=.5.dp)
+                                Row(Modifier.fillMaxWidth().background(scheme.background).padding(horizontal=6.dp,vertical=3.dp)){
                                     for((id,label) in listOf("text" to "翻译","live" to "对话","assistant" to "助手","notes" to "资料库")){
                                         val activeTab=page==id||parent==id
                                         val color by animateColorAsState(if(activeTab)scheme.primary else scheme.onSurfaceVariant,tween(160),label="tab")
-                                        Column(Modifier.weight(1f).heightIn(min=if(compact)44.dp else 58.dp).semantics{selected=activeTab}.clickable{if(page!=id)navigate(id)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                                            NavGlyph(id,color,Modifier.size(24.dp),activeTab)
-                                            if(!compact)Spacer(Modifier.height(4.dp))
-                                            if(!compact)Text(label,color=color,fontSize=12.sp,fontWeight=if(activeTab)FontWeight.SemiBold else FontWeight.Normal)
+                                        Column(Modifier.weight(1f).heightIn(min=if(compact)44.dp else 53.dp).semantics{selected=activeTab;contentDescription=label}
+                                            .clickable(role=androidx.compose.ui.semantics.Role.Tab){if(page!=id)navigate(id)},
+                                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)){
+                                            TabGlyph(id,color,Modifier.size(24.dp))
+                                            if(!compact)Text(label,color=color,fontSize=11.sp,lineHeight=14.sp,letterSpacing=.1.sp,fontWeight=FontWeight.Normal,
+                                                style=LocalTextStyle.current.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)))
                                         }
                                     }
                                 }
@@ -503,6 +507,50 @@ class MainActivity : ComponentActivity() {
         if(warming.compareAndSet(false,true)){
             recognition.execute{
                 try{engine.prepareAsr()}catch(_:Exception){warming.set(false)}
+            }
+        }
+    }
+    // A separate navigation icon family: one 24dp grid, consistent 1.7dp strokes and optical insets.
+    // Selection changes ink only, rather than shape, fill or weight.
+    @Composable private fun TabGlyph(id:String,color:Color,modifier:Modifier=Modifier){
+        Canvas(modifier){
+            val scale=size.width/24f
+            val stroke=Stroke(1.7f*scale,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
+            fun line(x1:Float,y1:Float,x2:Float,y2:Float)=drawLine(color,Offset(x1*scale,y1*scale),Offset(x2*scale,y2*scale),stroke.width,StrokeCap.Round)
+            fun outline(build:Path.()->Unit){
+                val p=Path().apply(build)
+                drawPath(p,color,style=stroke)
+            }
+            fun Path.m(x:Float,y:Float)=moveTo(x*scale,y*scale)
+            fun Path.l(x:Float,y:Float)=lineTo(x*scale,y*scale)
+            fun Path.q(x1:Float,y1:Float,x2:Float,y2:Float)=quadraticTo(x1*scale,y1*scale,x2*scale,y2*scale)
+            when(id){
+                "text"->{
+                    // Two language characters on the same baseline; no overlapping boxes.
+                    line(3f,6f,13f,6f);line(8f,3.5f,8f,6f)
+                    outline{m(11f,6f);q(10f,13f,3f,16f)}
+                    outline{m(5f,8.5f);q(7f,12.5f,11f,14f)}
+                    outline{m(12f,20f);l(16.5f,9f);l(21f,20f)}
+                    line(14.1f,15.8f,18.9f,15.8f)
+                }
+                "live"->{
+                    // Opposed speech bubbles, read as conversation rather than a waveform.
+                    outline{m(3f,4f);l(13f,4f);q(15f,4f,15f,6f);l(15f,11f);q(15f,13f,13f,13f);l(7f,13f);l(3f,16f);l(3f,4f)}
+                    outline{m(18f,8f);l(19f,8f);q(21f,8f,21f,10f);l(21f,21f);l(17f,18f);l(11f,18f);q(9f,18f,9f,16f)}
+                    line(6f,8f,12f,8f);line(6f,10.5f,10f,10.5f)
+                }
+                "assistant"->{
+                    // Abstract four-point assistant mark and a small companion mark.
+                    outline{m(10f,3f);q(11.3f,8.7f,17f,10f);q(11.3f,11.3f,10f,17f);q(8.7f,11.3f,3f,10f);q(8.7f,8.7f,10f,3f);close()}
+                    outline{m(18.5f,13f);q(19.2f,16.3f,22f,17.5f);q(19.2f,18.7f,18.5f,22f);q(17.8f,18.7f,15f,17.5f);q(17.8f,16.3f,18.5f,13f);close()}
+                }
+                "notes"->{
+                    // Library: aligned archival volumes rather than a generic history sheet.
+                    outline{m(3.5f,4f);l(8f,4f);l(8f,20f);l(3.5f,20f);q(2.5f,20f,2.5f,19f);l(2.5f,5f);q(2.5f,4f,3.5f,4f);close()}
+                    outline{m(8f,4f);l(12.5f,4f);q(13.5f,4f,13.5f,5f);l(13.5f,19f);q(13.5f,20f,12.5f,20f);l(8f,20f)}
+                    outline{m(16f,4f);l(19.5f,3f);l(22f,18.5f);l(18.3f,19.3f);close()}
+                    line(4.6f,8f,5.9f,8f);line(10f,8f,11.5f,8f)
+                }
             }
         }
     }
@@ -1715,7 +1763,7 @@ class MainActivity : ComponentActivity() {
             if(!recording&&!finishing&&captureStatus !in listOf("就绪","会话已结束","已暂停"))Text(captureStatus,fontSize=14.sp,color=scheme.error)
             Box(Modifier.weight(1f).fillMaxWidth()){
                 if(items.isEmpty()&&draft?.text.isNullOrBlank()&&!typing){
-                    Text(if(finishing)"正在处理…" else if(recording)"正在聆听…" else if(pausedSession!=null)"对话已暂停" else "准备好开始对话",modifier=Modifier.align(Alignment.Center),fontSize=17.sp,color=scheme.onSurfaceVariant)
+                    Text(if(finishing)"正在处理…" else if(recording)"正在聆听…" else if(pausedSession!=null)"对话已暂停" else "暂无对话",modifier=Modifier.align(Alignment.Center),fontSize=17.sp,color=scheme.onSurfaceVariant)
                 }
                 LazyColumn(state=list,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=12.dp)){
                     itemsIndexed(items,key={i,_->i}){i,s->

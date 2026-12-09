@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 40: lighter 26sp page titles, four unified navigation glyphs, compact icon-label spacing and neutral conversation empty state.
+
 - Independent standalone text/photo translation and bidirectional conversation, named 对话.
 - Removed live AI suggestions, polishing and delegated conversation; private assistant, memory and historical search remain.
 - Spotify-inspired compact conversation controls with real pause/resume of the same session and explicit end; simplified navigation and typography.
