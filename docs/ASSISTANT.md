@@ -19,4 +19,4 @@ SQLite app-private memory database, kinds 背景/事件/事项, source label, mo
 There are no live assistant requests from the conversation page. Archive search in private chat is opt-in (not persisted). Private chat sends bounded recent messages from the selected conversation and can retrieve older messages only from that conversation. Confirmed memories are shared across conversations; unrelated raw chat histories are not automatically included. Switching conversations cancels the active request; drafts and pending proposals are kept in memory during the app session. Transcripts and tool data are untrusted context; no unrestricted tool dispatch. Ordinary ASR/translation and session summaries remain independent.
 
 ## Verification
-Multi-conversation migration and context-budget tests are included; device verification is recorded in the development log. No production release; v0.6.29 remains the baseline.
+Multi-conversation migration and context-budget tests are included; device verification is recorded in the development log. v0.7.0 is a field-test prerelease. The migration SQL and bounded-context tests pass; full on-device workflow regression remains pending.

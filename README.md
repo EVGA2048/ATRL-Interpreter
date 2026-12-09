@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.6.28-2859CC?style=flat-square" alt="Version 0.6.28">
+  <img src="https://img.shields.io/badge/version-0.7.0-2859CC?style=flat-square" alt="Version 0.7.0">
   <img src="https://img.shields.io/badge/Android-8.0%2B-536275?style=flat-square" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/ABI-ARM64-82996a?style=flat-square" alt="ARM64">
   <img src="https://img.shields.io/badge/status-development-74747B?style=flat-square" alt="In development">
@@ -26,15 +26,22 @@
 | 模块 | 功能 |
 |:--|:--|
 | TRANSLATE | 自动判定文字语种，选择目标语言，复制与朗读 |
-| INTERPRET | 连续双语字幕，灰色临时识别文字，译文就地更新 |
+| INTERPRET | 连续双语字幕、暂停与继续、对话内切换语言、译文就地更新 |
+| ASSISTANT | 独立私人对话、历史管理、跨会话共享记忆与按需检索 |
 | CONTEXT | 场景推测、上下文翻译、术语匹配 |
-| SESSIONS | 本地会话记录、云端总结、原始识别文本 |
+| SESSIONS | 本地会话记录、搜索与日期折叠、云端总结、原始识别文本 |
 | GLOSSARY | 自动提取术语候选，分组、搜索、筛选、例句及确认 |
 | AUDIO | 前台麦克风服务、系统 TTS、通知栏结束会话 |
 
 字幕按语句对应排列，每段显示采集时间戳，停顿超过 60 秒后另起一组。Whisper 采用分段识别与滚动预识别，中文优先使用 SenseVoice 识别；中英俄分段识别可在实验模式中启用。俄语实时模式使用 T-one 流式预识别，句末由 Whisper 校正。点按已识别字幕可编辑原文或译文，修改原文后自动重译该句。
 
 自动模式下，中文译为俄语，俄语与英语译为简体中文。文字翻译也可以指定中文、英语或俄语为目标语言。
+
+### Assistant
+
+助手支持独立私人对话、新建、历史标题搜索、重命名与删除。各对话的上下文相互隔离，已确认的记忆可以跨对话检索。每次请求最多携带最近 12 条消息（正文字符预算 12,000），较早记录按需检索。传译记录访问需单独授权。现有私人聊天随数据库升级自动迁移。
+
+设置内可配置人民币与美元的 API 低余额提醒阈值；仅在余额较低时显示顶部钱包提示。
 
 ### Glossary
 
@@ -103,10 +110,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 04 / Development
 
-当前版本 **0.6.28**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
+当前版本 **0.7.0 (Build 51)**，开发测试设备为 Huawei P30 Pro（Android 10 / 8 GB）。
 
 | 版本 | 主要变化 |
 |:--|:--|
+| 0.7.0 | 多会话助手与共享记忆、四页导航重构、会话搜索、可配置余额提醒 |
+| 0.6.29 | 桌面输入 TLS 1.2 / 1.3 兼容 |
 | 0.6.28 | 局域网连接诊断与配对地址回退 |
 | 0.6.27 | 扫码对焦与识别增强、推送延迟优化、输入错误细分 |
 | 0.6.26 | 输入页面与设备名称显示优化 |
@@ -157,7 +166,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## English
 
-Interpreter is a native Android language assistant by ASTROLAB. It combines on-device multilingual speech recognition, aligned bilingual captions, offline translation, optional DeepSeek Flash enhancement, session notes and a personal glossary. Chinese, Russian and English are the supported speech-language candidates.
+Interpreter is a native Android language assistant by ASTROLAB. It combines on-device multilingual speech recognition, aligned bilingual captions, offline translation, optional DeepSeek Flash enhancement, session notes, independent private assistant conversations with shared confirmed memory, and a personal glossary. Chinese, Russian and English are the supported speech-language candidates.
 
 Currently in development. Built with Kotlin, Jetpack Compose and sherpa-onnx.
 
