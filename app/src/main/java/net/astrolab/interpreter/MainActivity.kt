@@ -54,6 +54,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -315,14 +318,18 @@ class MainActivity : ComponentActivity() {
                                 }
                                 if(parent==null)IconButton(onClick={previousPage=page;navigate("settings")}){NavGlyph("settings",scheme.onSurface,Modifier.size(24.dp))}
                             }
-                            key(page){
-                                val enter=remember{Animatable(0f)}
-                                LaunchedEffect(Unit){enter.animateTo(1f,tween(210,easing=LinearOutSlowInEasing))}
+                            val pageStates=rememberSaveableStateHolder()
+                            val displayedPage=page
+                            key(displayedPage){
+                                val primaryTab=displayedPage in listOf("text","live","assistant","notes")
+                                val enter=remember{Animatable(if(primaryTab).72f else 0f)}
+                                LaunchedEffect(Unit){enter.animateTo(1f,tween(if(primaryTab)160 else 210,easing=LinearOutSlowInEasing))}
                                 Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer{
                                     alpha=enter.value
-                                    translationY=(1-enter.value)*9.dp.toPx()
+                                    translationY=if(primaryTab)0f else (1-enter.value)*9.dp.toPx()
                                 }.padding(horizontal=inset)){
-                                    when(page){
+                                    pageStates.SaveableStateProvider(displayedPage){
+                                    when(displayedPage){
                                         "live"->LivePage(compact)
                                         "assistant"->AssistantPage()
                                         else->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -336,6 +343,7 @@ class MainActivity : ComponentActivity() {
                                                 "remote"->RemoteInputPage()
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -355,14 +363,7 @@ class MainActivity : ComponentActivity() {
                                 Row(Modifier.fillMaxWidth().background(scheme.background).padding(horizontal=6.dp,vertical=3.dp)){
                                     for((id,label) in listOf("text" to "翻译","live" to "对话","assistant" to "助手","notes" to "资料库")){
                                         val activeTab=page==id||parent==id
-                                        val color by animateColorAsState(if(activeTab)scheme.primary else scheme.onSurfaceVariant,tween(160),label="tab")
-                                        Column(Modifier.weight(1f).heightIn(min=if(compact)44.dp else 53.dp).semantics{selected=activeTab;contentDescription=label}
-                                            .clickable(role=androidx.compose.ui.semantics.Role.Tab){if(page!=id)navigate(id)},
-                                            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)){
-                                            TabGlyph(id,color,Modifier.size(24.dp))
-                                            if(!compact)Text(label,color=color,fontSize=11.sp,lineHeight=14.sp,letterSpacing=.1.sp,fontWeight=FontWeight.Normal,
-                                                style=LocalTextStyle.current.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)))
-                                        }
+                                        BottomTab(id,label,activeTab,compact,Modifier.weight(1f)){if(page!=id)navigate(id)}
                                     }
                                 }
                             }
@@ -510,6 +511,33 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    @Composable private fun BottomTab(id:String,label:String,selectedTab:Boolean,compact:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
+        val scheme=MaterialTheme.colorScheme
+        val interaction=remember{MutableInteractionSource()}
+        val pressed by interaction.collectIsPressedAsState()
+        // The tab stays in place. Its contents compress together on touch, then settle
+        // without overshoot; the selected state is a coordinated ink/optical-size change.
+        val progress by animateFloatAsState(if(selectedTab)1f else 0f,
+            tween(190,easing=FastOutSlowInEasing),label="tab selection")
+        val pressScale by animateFloatAsState(if(pressed).91f else 1f,
+            tween(if(pressed)85 else 170,easing=LinearOutSlowInEasing),label="tab press")
+        val color=androidx.compose.ui.graphics.lerp(scheme.onSurfaceVariant,scheme.primary,progress)
+        Box(modifier.heightIn(min=if(compact)44.dp else 53.dp)
+            .semantics{selected=selectedTab;contentDescription=label}
+            .clickable(interactionSource=interaction,indication=null,role=androidx.compose.ui.semantics.Role.Tab,onClick=onClick),
+            contentAlignment=Alignment.Center){
+            Column(Modifier.graphicsLayer{scaleX=pressScale;scaleY=pressScale},
+                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)){
+                TabGlyph(id,color,Modifier.size(24.dp).graphicsLayer{
+                    val optical=.96f+.04f*progress
+                    scaleX=optical;scaleY=optical
+                })
+                if(!compact)Text(label,color=color,fontSize=11.sp,lineHeight=14.sp,letterSpacing=.1.sp,fontWeight=FontWeight.Normal,
+                    style=LocalTextStyle.current.copy(platformStyle=androidx.compose.ui.text.PlatformTextStyle(includeFontPadding=false)))
+            }
+        }
+    }
+
     // A separate navigation icon family: one 24dp grid, consistent 1.7dp strokes and optical insets.
     // Selection changes ink only, rather than shape, fill or weight.
     @Composable private fun TabGlyph(id:String,color:Color,modifier:Modifier=Modifier){
