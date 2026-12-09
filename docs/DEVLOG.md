@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 43: optically aligned top controls with press/rotation feedback; direct conversation language selection while paused or via pause-and-drain confirmation; unified settings language policy and stacked API fields, compact section spacing, actual version display.
+
 - Build 42: full-width keyboard entry above centered playback controls, end session in options, symmetric rotation arrows, coordinated typography and more compact assistant composer.
 
 - Build 41: coordinated tab ink and optical size transitions, compact press feedback without ripple or bounce, quick primary-page fades, and saved scroll state across navigation.

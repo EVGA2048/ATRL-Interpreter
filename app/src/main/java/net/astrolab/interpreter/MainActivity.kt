@@ -286,6 +286,7 @@ class MainActivity : ComponentActivity() {
                     if(photoDialog)PhotoPage()
                     photoViewer?.let{key(it){PhotoViewer(it)}}
                     if(balanceDialog)BalanceDetails()
+                    pendingPairChange?.let{PairChangeDialog(it)}
                     sentenceEdit?.let{request->key(request){SentenceEditDialog(request)}}
                     val parent=when(page){
                         "terms","detail"->"notes"
@@ -331,7 +332,7 @@ class MainActivity : ComponentActivity() {
                                     IconButton(onClick={assistantMemoryDialog=true}){NavGlyph("terms",scheme.onSurface,Modifier.size(24.dp).semantics{contentDescription="助手记忆"})}
                                     IconButton(onClick={assistantOptions=true}){NavGlyph("tune",scheme.onSurface,Modifier.size(24.dp).semantics{contentDescription="助手选项"})}
                                 }
-                                if(parent==null)IconButton(onClick={previousPage=page;navigate("settings")}){NavGlyph("settings",scheme.onSurface,Modifier.size(24.dp))}
+                                if(parent==null)IconButton(onClick={previousPage=page;navigate("settings")},modifier=Modifier.size(44.dp)){NavGlyph("settings",scheme.onSurfaceVariant,Modifier.size(22.dp))}
                             }
                             val pageStates=rememberSaveableStateHolder()
                             val displayedPage=page
@@ -430,10 +431,15 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun TranslationFlipToggle(){
         val scheme=MaterialTheme.colorScheme
-        val color=if(invertedTranslation)scheme.primary else scheme.onSurface
-        IconToggleButton(checked=invertedTranslation,onCheckedChange={invertedTranslation=it},
-            modifier=Modifier.semantics{contentDescription="面对面显示"}){
-            NavGlyph("face_flip",color,Modifier.size(24.dp))
+        val color by animateColorAsState(if(invertedTranslation)scheme.primary else scheme.onSurfaceVariant,tween(180),label="flip ink")
+        val interaction=remember{MutableInteractionSource()}
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(if(pressed).86f else 1f,tween(if(pressed)80 else 160),label="flip press")
+        var turns by remember{mutableIntStateOf(0)}
+        val rotation by animateFloatAsState(turns*180f,tween(320,easing=FastOutSlowInEasing),label="flip rotation")
+        IconToggleButton(checked=invertedTranslation,onCheckedChange={invertedTranslation=it;turns++},
+            modifier=Modifier.size(44.dp).semantics{contentDescription="面对面显示"},interactionSource=interaction){
+            NavGlyph("face_flip",color,Modifier.size(22.dp).graphicsLayer{rotationZ=rotation;scaleX=scale;scaleY=scale})
         }
     }
     @Composable private fun BalanceMonitor(){
@@ -494,8 +500,12 @@ class MainActivity : ComponentActivity() {
             onCamera -> Color.White
             else -> MaterialTheme.colorScheme.primary
         }
-        IconButton(onClick=onClick,modifier=Modifier.semantics{contentDescription=description}){
-            NavGlyph(if(online)"network" else "offline",tint,Modifier.size(24.dp))
+        val interaction=remember{MutableInteractionSource()}
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(if(pressed).88f else 1f,tween(if(pressed)80 else 160),label="network press")
+        val ink by animateColorAsState(tint,tween(180),label="network ink")
+        IconButton(onClick=onClick,modifier=Modifier.size(44.dp).semantics{contentDescription=description},interactionSource=interaction){
+            NavGlyph(if(online)"network" else "offline",ink,Modifier.size(22.dp).graphicsLayer{scaleX=scale;scaleY=scale})
         }
     }
     @Composable private fun ModeIndicator(){
@@ -607,35 +617,31 @@ class MainActivity : ComponentActivity() {
             }
             when(id){
                 "network","offline"->{
-                    // Common Wi-Fi silhouette; the warning belongs to the same connectivity glyph.
+                    // Optically centered signal shape, with a separate warning outside the arcs.
                     val offline=id=="offline"
-                    outline(Path().apply{moveTo(w*.08f,h*.32f);quadraticTo(w*.50f,-h*.04f,w*.92f,h*.32f)})
-                    outline(Path().apply{moveTo(w*.23f,h*.49f);quadraticTo(w*.50f,h*.25f,w*.77f,h*.49f)})
-                    if(offline){
-                        outline(Path().apply{moveTo(w*.36f,h*.65f);quadraticTo(w*.44f,h*.57f,w*.53f,h*.61f)})
-                        drawCircle(color,w*.055f,Offset(w*.50f,h*.83f))
-                        line(.84f,.54f,.84f,.73f)
-                        drawCircle(color,w*.045f,Offset(w*.84f,h*.88f))
-                    }else{
-                        outline(Path().apply{moveTo(w*.36f,h*.65f);quadraticTo(w*.50f,h*.52f,w*.64f,h*.65f)})
-                        drawCircle(color,w*.065f,Offset(w*.50f,h*.83f))
-                    }
+                    val shift=if(offline)-.085f else 0f
+                    val k=if(offline).79f else 1f
+                    fun x(v:Float)=w*(.5f+(v-.5f)*k+shift)
+                    fun y(v:Float)=h*v
+                    outline(Path().apply{moveTo(x(.12f),y(.34f));quadraticTo(x(.50f),y(.06f),x(.88f),y(.34f))})
+                    outline(Path().apply{moveTo(x(.25f),y(.49f));quadraticTo(x(.50f),y(.30f),x(.75f),y(.49f))})
+                    outline(Path().apply{moveTo(x(.37f),y(.64f));quadraticTo(x(.50f),y(.53f),x(.63f),y(.64f))})
+                    drawCircle(color,w*.055f,Offset(x(.50f),y(.78f)))
+                    if(offline){line(.86f,.50f,.86f,.70f);drawCircle(color,w*.043f,Offset(w*.86f,h*.81f))}
                 }
                 "face_flip"->{
-                    // Two identical clockwise arrows, exactly 180 degrees apart.
-                    val r=.34f
+                    // Outer-only circular arrows: one outer-facing barb per arc, no inner crossing.
+                    // Both halves are the same path rotated 180 degrees.
+                    val r=.32f
+                    val end=330*Math.PI/180
+                    val ex=.5f+r*kotlin.math.cos(end).toFloat()
+                    val ey=.5f+r*kotlin.math.sin(end).toFloat()
                     for(turn in listOf(0f,180f)){
                         rotate(turn,Offset(w*.5f,h*.5f)){
-                            drawArc(color,190f,145f,false,Offset(w*(.5f-r),h*(.5f-r)),
+                            drawArc(color,198f,132f,false,Offset(w*(.5f-r),h*(.5f-r)),
                                 Size(w*r*2,h*r*2),style=Stroke(st,cap=StrokeCap.Round))
-                            // Arc endpoint at 335 degrees; arrow points along its tangent.
-                            val x=.5f+r*kotlin.math.cos(335*Math.PI/180).toFloat()
-                            val y=.5f+r*kotlin.math.sin(335*Math.PI/180).toFloat()
-                            val angle=65*Math.PI/180
-                            val tx=kotlin.math.cos(angle).toFloat();val ty=kotlin.math.sin(angle).toFloat()
-                            val back=.16f;val half=.105f
-                            line(x-back*tx-half*ty,y-back*ty+half*tx,x,y)
-                            line(x-back*tx+half*ty,y-back*ty-half*tx,x,y)
+                            // Open arrow head on the outside of the circumference.
+                            line(ex+.025f,ey-.19f,ex,ey)
                         }
                     }
                 }
@@ -1647,22 +1653,45 @@ class MainActivity : ComponentActivity() {
         }
         Text(String.format(Locale.ROOT,"%02d:%02d",elapsed/60,elapsed%60),fontSize=12.sp,lineHeight=17.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    private data class PairChange(val native:String,val partner:String)
+    private var pendingPairChange by mutableStateOf<PairChange?>(null)
+    private var queuedPairChange:PairChange?=null
+    private fun canChangePair()=!recording&&!finishing&&pending==0&&!photoBusy
     private fun setPair(native:String,partner:String){
-        if(native==partner)return
+        if(native==partner||native !in setOf("zh","ru","en")||partner !in setOf("zh","ru","en"))return
+        if(native==nativeLanguage&&partner==partnerLanguage)return
+        if(recording&&!finishing&&!photoBusy){
+            pendingPairChange=PairChange(native,partner)
+            return
+        }
+        if(!canChangePair())return
+        applyPair(native,partner)
+    }
+    private fun applyPair(native:String,partner:String){
         nativeLanguage=native;partnerLanguage=partner
         archive.setNativeLanguage(native);archive.setPartnerLanguage(partner)
     }
+    @Composable private fun PairChangeDialog(change:PairChange){
+        AlertDialog(onDismissRequest={pendingPairChange=null},title={Text("切换对话语言")},
+            text={Text("将暂停录音并完成正在处理的语句，然后切换为 "+languageName(change.native)+" / "+languageName(change.partner)+"。已有对话记录保留。")},
+            confirmButton={TextButton(onClick={
+                pendingPairChange=null
+                if(recording&&!finishing&&!photoBusy){queuedPairChange=change;pauseCapture()}
+                else if(canChangePair())applyPair(change.native,change.partner)
+            }){Text("暂停并切换")}},dismissButton={TextButton(onClick={pendingPairChange=null}){Text("取消")}})
+    }
     @Composable private fun ConversationLanguages(){
         val scheme=MaterialTheme.colorScheme
-        val enabled=!finishing&&pending==0&&!recording&&!photoBusy&&pausedSession==null
+        val enabled=!finishing&&!photoBusy&&(recording||pending==0)
         @Composable fun choice(left:Boolean){
             var open by remember{mutableStateOf(false)}
             val currentCode=if(left)nativeLanguage else partnerLanguage
             Box{
-                Row(Modifier.heightIn(min=48.dp).clickable(enabled=enabled){open=true},
-                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Text(if(currentCode=="zh")"中文" else languageName(currentCode),fontSize=16.sp,fontWeight=FontWeight.Medium)
-                    if(enabled)NavGlyph("down",scheme.onSurfaceVariant,Modifier.size(16.dp))
+                Row(Modifier.heightIn(min=48.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled=enabled){open=true}.padding(horizontal=8.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(if(currentCode=="zh")"中文" else languageName(currentCode),fontSize=16.sp,fontWeight=FontWeight.Medium,
+                        color=if(enabled)scheme.onSurface else scheme.onSurfaceVariant)
+                    NavGlyph("down",if(enabled)scheme.primary else scheme.onSurfaceVariant.copy(alpha=.45f),Modifier.size(14.dp))
                 }
                 DropdownMenu(expanded=open&&enabled,onDismissRequest={open=false}){
                     listOf("zh","ru","en").forEach{code->
@@ -1680,11 +1709,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f)){choice(true)}
-            IconButton(onClick={setPair(partnerLanguage,nativeLanguage)},enabled=enabled){
-                NavGlyph("swap",if(enabled)scheme.primary else scheme.onSurfaceVariant,Modifier.size(23.dp).semantics{contentDescription="交换母语和对话语言"})
+            Box(Modifier.weight(1f),contentAlignment=Alignment.Center){choice(true)}
+            IconButton(onClick={setPair(partnerLanguage,nativeLanguage)},enabled=enabled,modifier=Modifier.size(44.dp)){
+                NavGlyph("swap",if(enabled)scheme.primary else scheme.onSurfaceVariant,Modifier.size(21.dp).semantics{contentDescription="交换母语和对话语言"})
             }
-            Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd){choice(false)}
+            Box(Modifier.weight(1f),contentAlignment=Alignment.Center){choice(false)}
         }
     }
     private var assistantOptions by mutableStateOf(false)
@@ -1820,7 +1849,7 @@ class MainActivity : ComponentActivity() {
         fun closeInput(){typing=false;focusManager.clearFocus();keyboard?.hide()}
         BackHandler(typing){closeInput()}
         Column(Modifier.fillMaxSize()){
-            if(!typing&&(!compact||!recording))ConversationLanguages()
+            if(!typing)ConversationLanguages()
             LaunchedEffect(following){if(following)list.scrollToItem(total-1)}
             if(captureWarning.isNotBlank())Text(captureWarning,fontSize=13.sp,color=scheme.error)
             if(!recording&&!finishing&&captureStatus !in listOf("就绪","会话已结束","已暂停"))Text(captureStatus,fontSize=14.sp,color=scheme.error)
@@ -2266,7 +2295,12 @@ class MainActivity : ComponentActivity() {
         CaptureService.stopRequested=null; stopService(android.content.Intent(this,CaptureService::class.java))
         val s=current?.takeIf{it.time==id}?:return
         saveCurrent()
-        if(paused){pausedSession=id;quickOnlySession=id;return}
+        val pairChange=queuedPairChange;queuedPairChange=null
+        if(paused){
+            pausedSession=id;quickOnlySession=id
+            if(pairChange!=null&&canChangePair())applyPair(pairChange.native,pairChange.partner)
+            return
+        }
         pausedSession=null;quickOnlySession=null
         if(needsSessionSummary(s)&&online&&config.key.isNotBlank()&&engine.hasInternetConnection()&&!(photoDialog&&photoSessionId==id)) summarize(s,config)
     }
@@ -2552,14 +2586,14 @@ class MainActivity : ComponentActivity() {
     }
     @Composable private fun SettingsSection(title:String?=null,footer:String?=null,content:@Composable ColumnScope.()->Unit){
         val scheme=MaterialTheme.colorScheme
-        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(7.dp)){
-            if(title!=null)Text(title,fontSize=13.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant,
-                modifier=Modifier.padding(start=16.dp,end=16.dp))
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            if(title!=null)Text(title,fontSize=12.sp,lineHeight=17.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant,
+                modifier=Modifier.padding(start=4.dp,end=4.dp))
             Surface(shape=RoundedCornerShape(12.dp),color=scheme.surface,modifier=Modifier.fillMaxWidth()){
                 Column(content=content)
             }
-            if(footer!=null)Text(footer,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant,
-                modifier=Modifier.padding(horizontal=16.dp))
+            if(footer!=null)Text(footer,fontSize=12.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant,
+                modifier=Modifier.padding(horizontal=4.dp))
         }
     }
     @Composable private fun SettingsDivider(){
@@ -2571,25 +2605,25 @@ class MainActivity : ComponentActivity() {
         Row((if(onClick!=null)base.clickable(onClick=onClick) else base).padding(horizontal=16.dp,vertical=12.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text(label,fontSize=16.sp,lineHeight=22.sp)
+                Text(label,fontSize=15.sp,lineHeight=21.sp)
                 if(subtitle!=null)Text(subtitle,fontSize=13.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
             }
-            if(value!=null)Text(value,fontSize=14.sp,lineHeight=20.sp,color=scheme.onSurfaceVariant)
-            if(onClick!=null)Text("›",fontSize=22.sp,color=scheme.onSurfaceVariant.copy(alpha=.8f))
+            if(value!=null)Text(value,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(onClick!=null)NavGlyph("back",scheme.onSurfaceVariant.copy(alpha=.8f),Modifier.size(14.dp).rotate(180f))
         }
     }
     @Composable private fun SettingsField(label:String,value:String,onChange:(String)->Unit,placeholder:String="",secret:Boolean=false,
         trailing:@Composable (() -> Unit)?=null){
         val scheme=MaterialTheme.colorScheme
-        Row(Modifier.fillMaxWidth().heightIn(min=46.dp).padding(start=16.dp,end=16.dp,top=10.dp,bottom=10.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(label,fontSize=15.sp,modifier=Modifier.width(76.dp))
-            BasicTextField(value=value,onValueChange=onChange,modifier=Modifier.weight(1f).semantics{contentDescription=label},
-                singleLine=true,textStyle=TextStyle(fontSize=14.sp,color=scheme.onSurface,lineHeight=20.sp),
-                cursorBrush=SolidColor(scheme.primary),keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,imeAction=ImeAction.Next),
-                visualTransformation=if(secret)PasswordVisualTransformation() else VisualTransformation.None,
-                decorationBox={inner->Box{if(value.isEmpty())Text(placeholder,fontSize=14.sp,color=scheme.onSurfaceVariant);inner()}})
-            trailing?.invoke()
+        Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text(label,fontSize=12.sp,lineHeight=16.sp,color=scheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                BasicTextField(value=value,onValueChange=onChange,modifier=Modifier.weight(1f).semantics{contentDescription=label},
+                    singleLine=true,textStyle=TextStyle(fontSize=15.sp,lineHeight=21.sp,color=scheme.onSurface),
+                    cursorBrush=SolidColor(scheme.primary),visualTransformation=if(secret)PasswordVisualTransformation() else VisualTransformation.None,
+                    decorationBox={inner->Box{if(value.isEmpty())Text(placeholder,fontSize=15.sp,color=scheme.onSurfaceVariant);inner()}})
+                trailing?.invoke()
+            }
         }
     }
     @Composable private fun SettingsPage(){
@@ -2599,37 +2633,29 @@ class MainActivity : ComponentActivity() {
         val focus=LocalFocusManager.current
         val supported=balanceSupported
         val canQuery=canQueryBalance
-        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(25.dp)){
-            SettingsSection("对话"){
+        Column(Modifier.fillMaxWidth().padding(top=4.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
+            SettingsSection("对话语言",footer="可直接在对话页顶部切换语言。"){
                 var nativeMenu by remember{mutableStateOf(false)}
                 var partnerMenu by remember{mutableStateOf(false)}
                 Box{
-                    SettingsRow("母语",value=languageName(nativeLanguage),onClick={nativeMenu=true})
+                    SettingsRow("母语",value=languageName(nativeLanguage),onClick=if(!finishing&&!photoBusy&&(recording||pending==0)){{nativeMenu=true}}else null)
                     DropdownMenu(expanded=nativeMenu,onDismissRequest={nativeMenu=false}){
                         listOf("zh","ru","en").forEach{code->DropdownMenuItem(text={Text(languageName(code))},onClick={
-                            if(code==partnerLanguage){partnerLanguage=nativeLanguage;archive.setPartnerLanguage(partnerLanguage)}
-                            nativeLanguage=code;archive.setNativeLanguage(code);nativeMenu=false
+                            nativeMenu=false
+                            if(code==partnerLanguage)setPair(partnerLanguage,nativeLanguage)
+                            else setPair(code,partnerLanguage)
                         })}
                     }
                 }
                 SettingsDivider()
                 Box{
-                    SettingsRow("对话语言",value=languageName(partnerLanguage),onClick={partnerMenu=true})
+                    SettingsRow("对话语言",value=languageName(partnerLanguage),onClick=if(!finishing&&!photoBusy&&(recording||pending==0)){{partnerMenu=true}}else null)
                     DropdownMenu(expanded=partnerMenu,onDismissRequest={partnerMenu=false}){
                         listOf("zh","ru","en").filter{it!=nativeLanguage}.forEach{code->DropdownMenuItem(text={Text(languageName(code))},onClick={
-                            partnerLanguage=code;archive.setPartnerLanguage(code);partnerMenu=false
+                            partnerMenu=false;setPair(nativeLanguage,code)
                         })}
                     }
                 }
-            }
-            SettingsSection("朗读"){
-                SettingsRow("俄语语音",value=if(localSpeech.available("ru"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
-                SettingsDivider()
-                SettingsRow("中英语音",value=if(localSpeech.available("zh"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
-                SettingsDivider()
-                SettingsRow("试听中文",onClick={speak("您好，欢迎使用 Interpreter。","zh")})
-                SettingsDivider()
-                SettingsRow("试听俄语",onClick={speak("Здравствуйте! Как ваши дела?","ru")})
             }
             SettingsSection("网络",footer="启用网络模式可使用云端翻译、会话纪要和术语提取。语音识别不受网络连接影响。"){
                 Row(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -2686,6 +2712,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            SettingsSection("朗读"){
+                SettingsRow("俄语语音",value=if(localSpeech.available("ru"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
+                SettingsDivider()
+                SettingsRow("中英语音",value=if(localSpeech.available("zh"))"本地模型" else "系统引擎",onClick={openSpeechSettings()})
+                SettingsDivider()
+                SettingsRow("试听中文",onClick={speak("您好，欢迎使用 Interpreter。","zh")})
+                SettingsDivider()
+                SettingsRow("试听俄语",onClick={speak("Здравствуйте! Как ваши дела?","ru")})
+            }
             SettingsSection("离线使用",footer="请提前下载语言包，以便在没有网络连接时使用翻译。"){
                 SettingsRow("语音识别",value="已内置",subtitle="简体中文、英语、俄语")
                 SettingsDivider()
@@ -2717,7 +2752,7 @@ class MainActivity : ComponentActivity() {
                 SettingsRow("照片附件",value="本机存储")
             }
             SettingsSection("关于"){
-                SettingsRow("版本",value="0.6.28")
+                SettingsRow("版本",value=runCatching{val info=packageManager.getPackageInfo(packageName,0);info.versionName+" ("+ (if(android.os.Build.VERSION.SDK_INT>=28)info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong())+")"}.getOrDefault("—"))
                 SettingsDivider()
                 SettingsRow("GitHub",subtitle="EVGA2048/ATRL-Interpreter",onClick={
                     runCatching{startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
