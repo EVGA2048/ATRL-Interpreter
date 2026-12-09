@@ -23,7 +23,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -111,7 +110,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var settings: ApiSettings
     private var api by mutableStateOf(ApiConfig())
     private var cloud by mutableStateOf(true)
-    private var vellum by mutableStateOf(true)
     private val photoWorker=Executors.newSingleThreadExecutor()
     private val photoVisionWorker=java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
         java.util.concurrent.ArrayBlockingQueue<Runnable>(2))
@@ -237,7 +235,6 @@ class MainActivity : ComponentActivity() {
         engine = Engine(applicationContext)
         observeConnectivity()
         archive = Archive(this); settings = ApiSettings(this)
-        vellum=archive.vellumEnabled()
         runCatching{remotePairStore.load()}.onSuccess{saved->
             saved?.let{remotePair=it.first;remoteHost=it.second;remoteConnectionStatus="已保存配对"}
         }.onFailure{remoteConnectionStatus="配对凭据读取失败，请重新配对";runCatching{remotePairStore.forget()}}
@@ -261,13 +258,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val dark = isSystemInDarkTheme()
-            val baseScheme = if(dark) darkColorScheme(primary=Color(0xFF9BB5FF),background=Color(0xFF101113),surface=Color(0xFF1D1E21),surfaceVariant=Color(0xFF2C2D31),onSurface=Color(0xFFF4F4F5),onSurfaceVariant=Color(0xFFADB0B7),outline=Color(0xFF414349))
+            val scheme = if(dark) darkColorScheme(primary=Color(0xFF9BB5FF),background=Color(0xFF101113),surface=Color(0xFF1D1E21),surfaceVariant=Color(0xFF2C2D31),onSurface=Color(0xFFF4F4F5),onSurfaceVariant=Color(0xFFADB0B7),outline=Color(0xFF414349))
                 else lightColorScheme(primary=cobalt,background=Color.White,surface=Color.White,surfaceVariant=Color(0xFFF3F5F8),onSurface=graphite,onBackground=graphite,onSurfaceVariant=Color(0xFF69717D),outline=Color(0xFFD7D7DB),secondary=cobalt)
-            val scheme=if(!vellum)baseScheme else if(dark)baseScheme.copy(
-                background=Color(0xFF191B1E),surface=Color(0xFF24272C),surfaceVariant=Color(0xFF30343A),
-                onBackground=Color(0xFFEDEEF0),onSurface=Color(0xFFEDEEF0),outline=Color(0xFF494D55))
-            else baseScheme.copy(background=Color(0xFFF5F6F3),surface=Color(0xFFFCFCFA),surfaceVariant=Color(0xFFE9EDF0),
-                onBackground=Color(0xFF30343A),onSurface=Color(0xFF30343A),onSurfaceVariant=Color(0xFF626B76),outline=Color(0xFFCFD4D8))
             val defaults=Typography()
             fun sized(style:TextStyle,size:Int,height:Int,weight:FontWeight=FontWeight.Normal)=style.copy(
                 fontSize=size.sp,lineHeight=height.sp,fontWeight=weight,letterSpacing=0.sp,
@@ -282,10 +274,8 @@ class MainActivity : ComponentActivity() {
                 labelLarge=sized(defaults.labelLarge,14,20,FontWeight.Medium),
                 labelMedium=sized(defaults.labelMedium,12,17),
                 labelSmall=sized(defaults.labelSmall,11,15))
-            CompositionLocalProvider(LocalVellum provides vellum,LocalVellumDark provides dark){
             MaterialTheme(colorScheme=scheme,typography=type,shapes=Shapes(small=corner,medium=corner,large=corner)){
                 Surface(Modifier.fillMaxSize(),color=scheme.background){
-                    Box(Modifier.fillMaxSize().vellumPaper(vellum,dark)){
                     BalanceMonitor()
                     if(ttsNotice.isNotBlank())AlertDialog(onDismissRequest={ttsNotice=""},
                         title={Text("朗读")},
@@ -329,7 +319,7 @@ class MainActivity : ComponentActivity() {
                                 "live"->"对话"; "text"->"翻译"; "assistant"->"助手"; "notes"->"资料库"
                                 "terms"->"词库"; "remote"->"远程输入"; "settings"->"设置"; else->"会话"
                             }
-                            Row(Modifier.fillMaxWidth().vellumGlass(shape=androidx.compose.ui.graphics.RectangleShape,plain=Color.Transparent,rim=false).padding(start=if(parent==null)inset else 6.dp,end=10.dp,
+                            Row(Modifier.fillMaxWidth().padding(start=if(parent==null)inset else 6.dp,end=10.dp,
                                 top=if(compact)0.dp else 7.dp,bottom=if(compact)0.dp else 5.dp),verticalAlignment=Alignment.CenterVertically){
                                 if(parent!=null)IconButton(onClick={navigate(parent)}){NavGlyph("back",scheme.primary,Modifier.size(24.dp).semantics{contentDescription="返回"})}
                                 Text(title,fontSize=if(compact||parent!=null)20.sp else 25.sp,letterSpacing=0.sp,
@@ -375,7 +365,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             if(page!="live"&&(recording||finishing||pausedSession!=null)){
-                                Row(Modifier.fillMaxWidth().padding(horizontal=if(vellum)10.dp else 0.dp).vellumGlass(RoundedCornerShape(if(vellum)14.dp else 0.dp)).clickable{navigate("live")}.padding(start=inset,end=10.dp),
+                                Row(Modifier.fillMaxWidth().background(scheme.surfaceVariant).clickable{navigate("live")}.padding(start=inset,end=10.dp),
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                                     NavGlyph("live",scheme.primary,Modifier.size(22.dp))
                                     Text(if(finishing)"正在处理" else if(recording)"对话中" else "对话已暂停",modifier=Modifier.weight(1f),fontSize=15.sp)
@@ -386,9 +376,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             if(!keyboardVisible&&page !in listOf("settings","detail")){
-                                if(!vellum)HorizontalDivider(color=scheme.outline.copy(alpha=.42f),thickness=.5.dp)
-                                Row(Modifier.fillMaxWidth().vellumGlass(shape=androidx.compose.ui.graphics.RectangleShape,plain=scheme.background,rim=false)
-                                    .padding(horizontal=6.dp,vertical=4.dp)){
+                                HorizontalDivider(color=scheme.outline.copy(alpha=.42f),thickness=.5.dp)
+                                Row(Modifier.fillMaxWidth().background(scheme.background).padding(horizontal=6.dp,vertical=3.dp)){
                                     for((id,label) in listOf("text" to "翻译","live" to "对话","assistant" to "助手","notes" to "资料库")){
                                         val activeTab=page==id||parent==id
                                         BottomTab(id,label,activeTab,compact,Modifier.weight(1f)){if(page!=id)navigate(id)}
@@ -411,8 +400,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-        }
         }
     }
     private fun observeConnectivity(){
@@ -760,7 +747,7 @@ class MainActivity : ComponentActivity() {
         val scheme=MaterialTheme.colorScheme
         val focus=LocalFocusManager.current
         val keyboard=LocalSoftwareKeyboardController.current
-        Surface(color=if(vellum)Color.Transparent else scheme.background,modifier=Modifier.fillMaxWidth()){
+        Surface(color=scheme.background,modifier=Modifier.fillMaxWidth()){
             Column{
                 LanguageMenu()
                 HorizontalDivider(color=scheme.outline.copy(alpha=.55f))
@@ -1753,11 +1740,6 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit){loadAssistant()}
         var clearConfirm by remember{mutableStateOf(false)}
         val chatList=rememberLazyListState()
-        val backdrop=remember{FrostBackdrop()}
-        val density=LocalDensity.current
-        var composerHeight by remember{mutableIntStateOf(0)}
-        val composerInset=with(density){composerHeight.toDp()}
-        LaunchedEffect(vellum,chatList){if(vellum)snapshotFlow{chatList.firstVisibleItemIndex to chatList.firstVisibleItemScrollOffset}.collect{backdrop.refresh()}}
         val entries=assistantChat.takeLast(100)
         val keyboard=LocalSoftwareKeyboardController.current
         val focus=LocalFocusManager.current
@@ -1770,14 +1752,14 @@ class MainActivity : ComponentActivity() {
         val showRetry=!assistantPrivateBusy&&assistantProposal==null&&entries.lastOrNull()?.user==true
         val hasStatus=assistantPrivateBusy||assistantPrivateStatus.isNotBlank()||showRetry
         val itemCount=entries.size+(if(assistantProposal!=null)1 else 0)+(if(hasStatus)1 else 0)
-        LaunchedEffect(entries,assistantProposal,hasStatus,follow,composerHeight){
+        LaunchedEffect(entries,assistantProposal,hasStatus,follow){
             if(follow&&itemCount>0)chatList.scrollToItem(itemCount-1)
         }
         fun submit(){follow=true;focus.clearFocus();keyboard?.hide();sendAssistantChat()}
-        Box(Modifier.fillMaxSize()){
-            Box(Modifier.fillMaxSize()){
+        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Box(Modifier.weight(1f).fillMaxWidth()){
                 if(entries.isEmpty()&&assistantProposal==null&&!hasStatus){
-                    Column(Modifier.align(Alignment.Center).fillMaxWidth().padding(bottom=composerInset).padding(horizontal=4.dp).verticalScroll(rememberScrollState()),
+                    Column(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal=4.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement=Arrangement.spacedBy(12.dp)){
                         TabGlyph("assistant",scheme.primary,Modifier.size(30.dp))
                         Text("今天想聊些什么？",fontSize=23.sp,lineHeight=32.sp,fontWeight=FontWeight.Medium)
@@ -1795,12 +1777,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }else{
-                    LazyColumn(Modifier.fillMaxSize().frostSource(backdrop,vellum,scheme.background),state=chatList,verticalArrangement=Arrangement.spacedBy(16.dp),
-                        contentPadding=PaddingValues(top=12.dp,bottom=22.dp+composerInset)){
+                    LazyColumn(Modifier.fillMaxSize(),state=chatList,verticalArrangement=Arrangement.spacedBy(16.dp),
+                        contentPadding=PaddingValues(top=12.dp,bottom=22.dp)){
                         itemsIndexed(entries){index,m->
                             if(m.user){
                                 BoxWithConstraints(Modifier.fillMaxWidth()){
-                                    Surface(Modifier.align(Alignment.CenterEnd).widthIn(max=minOf(maxWidth*.86f,520.dp)),shape=RoundedCornerShape(18.dp,18.dp,5.dp,18.dp),color=if(vellum)scheme.surfaceVariant.copy(alpha=.88f) else scheme.surfaceVariant){
+                                    Surface(Modifier.align(Alignment.CenterEnd).widthIn(max=minOf(maxWidth*.86f,520.dp)),shape=RoundedCornerShape(18.dp,18.dp,5.dp,18.dp),color=scheme.surfaceVariant){
                                         SelectionContainer{Text(m.text,Modifier.padding(horizontal=14.dp,vertical=11.dp),fontSize=16.sp,lineHeight=24.sp)}
                                     }
                                 }
@@ -1853,7 +1835,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    androidx.compose.animation.AnimatedVisibility(visible=chatList.canScrollForward&&!follow,modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp+composerInset),enter=fadeIn(),exit=fadeOut()){
+                    androidx.compose.animation.AnimatedVisibility(visible=chatList.canScrollForward&&!follow,modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp),enter=fadeIn(),exit=fadeOut()){
                         Surface(shape=androidx.compose.foundation.shape.CircleShape,shadowElevation=2.dp,color=scheme.surface,border=BorderStroke(.5.dp,scheme.outline)){
                             IconButton(onClick={follow=true},modifier=Modifier.size(40.dp)){
                                 NavGlyph("down",scheme.onSurfaceVariant,Modifier.size(20.dp).semantics{contentDescription="回到最新消息"})
@@ -1862,15 +1844,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged{composerHeight=it.height}
-                .then(if(vellum)Modifier else Modifier.background(scheme.background)),
-                verticalArrangement=Arrangement.spacedBy(6.dp)){
             if(!assistantAvailable()){
                 Text(if(api.key.isBlank())"请先配置 API" else if(!cloud)"已切换为本地模式" else "网络不可用",
                     fontSize=12.sp,color=scheme.onSurfaceVariant,modifier=Modifier.padding(start=4.dp))
             }
             val canSend=assistantAvailable()&&assistantPrivateDraft.isNotBlank()&&assistantProposal==null
-            Surface(shape=RoundedCornerShape(23.dp),color=vellumPanelColor(),modifier=Modifier.fillMaxWidth().vellumGlass(RoundedCornerShape(23.dp),backdrop=backdrop)){
+            Surface(shape=RoundedCornerShape(23.dp),color=scheme.surfaceVariant,modifier=Modifier.fillMaxWidth()){
                 Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(start=15.dp,end=7.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.Bottom){
                     BasicTextField(assistantPrivateDraft,{assistantPrivateDraft=it.take(4000)},modifier=Modifier.weight(1f).padding(top=10.dp,bottom=10.dp,end=8.dp)
                         .semantics{contentDescription="与助手交流"},textStyle=TextStyle(fontSize=16.sp,lineHeight=24.sp,color=scheme.onSurface),
@@ -1887,14 +1866,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().vellumGlass(androidx.compose.ui.graphics.RectangleShape,plain=scheme.background,rim=false,backdrop=backdrop)
-                .padding(start=4.dp,end=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().padding(start=4.dp,end=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
                 Text("历史记录 "+if(assistantReadHistory)"已授权" else "未授权",fontSize=11.sp,color=scheme.onSurfaceVariant,
                     modifier=Modifier.clickable{assistantOptions=true})
                 Spacer(Modifier.weight(1f))
                 Text("AI 回复请核实",fontSize=11.sp,color=scheme.onSurfaceVariant)
             }
-        }
         }
         if(assistantNewChat)AlertDialog(onDismissRequest={assistantNewChat=false},title={Text("开始新对话？")},
             text={Text("当前私人聊天记录将被清空。已保存的记忆和传译记录不受影响。")},
@@ -1972,17 +1949,11 @@ class MainActivity : ComponentActivity() {
             if(following)list.scrollToItem(total-1)
         }
         val scheme=MaterialTheme.colorScheme
-        val backdrop=remember{FrostBackdrop()}
-        val density=LocalDensity.current
-        var controlHeight by remember{mutableIntStateOf(0)}
-        val panelInset=with(density){controlHeight.toDp()}
         var typing by remember{mutableStateOf(false)}
         val keyboard=LocalSoftwareKeyboardController.current
         val focusManager=LocalFocusManager.current
         fun closeInput(){typing=false;focusManager.clearFocus();keyboard?.hide()}
         BackHandler(typing){closeInput()}
-        LaunchedEffect(vellum,typing,list){if(vellum&&!typing)snapshotFlow{list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset}.collect{backdrop.refresh()}}
-        LaunchedEffect(controlHeight){if(following)list.scrollToItem(total-1)}
         Column(Modifier.fillMaxSize()){
             if(!typing)ConversationLanguages()
             LaunchedEffect(following){if(following)list.scrollToItem(total-1)}
@@ -1990,10 +1961,9 @@ class MainActivity : ComponentActivity() {
             if(!recording&&!finishing&&captureStatus !in listOf("就绪","会话已结束","已暂停"))Text(captureStatus,fontSize=14.sp,color=scheme.error)
             Box(Modifier.weight(1f).fillMaxWidth()){
                 if(items.isEmpty()&&draft?.text.isNullOrBlank()&&!typing){
-                    Text(if(finishing)"正在处理…" else if(recording)"正在聆听…" else if(pausedSession!=null)"对话已暂停" else "暂无对话",modifier=Modifier.align(Alignment.Center).padding(bottom=if(typing)0.dp else panelInset),fontSize=14.sp,color=scheme.onSurfaceVariant)
+                    Text(if(finishing)"正在处理…" else if(recording)"正在聆听…" else if(pausedSession!=null)"对话已暂停" else "暂无对话",modifier=Modifier.align(Alignment.Center),fontSize=14.sp,color=scheme.onSurfaceVariant)
                 }
-                LazyColumn(state=list,modifier=Modifier.fillMaxSize().frostSource(backdrop,vellum&&!typing,scheme.background),
-                    contentPadding=PaddingValues(top=12.dp,bottom=12.dp+if(typing)0.dp else panelInset)){
+                LazyColumn(state=list,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(vertical=12.dp)){
                     itemsIndexed(items,key={i,_->i}){i,s->
                         CaptionPair(s,sessionId,i,flipTranslation=invertedTranslation)
                     }
@@ -2003,28 +1973,28 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if(!following)TextButton(onClick={following=true},modifier=Modifier.align(Alignment.BottomEnd).padding(bottom=if(typing)0.dp else panelInset)){Text("回到最新")}
-                if(!typing)Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged{controlHeight=it.height}
-                    .then(if(vellum)Modifier else Modifier.background(scheme.background))){
-            if(!compact&&!recording&&!finishing&&pausedSession==null){
+                if(!following)TextButton(onClick={following=true},modifier=Modifier.align(Alignment.BottomEnd)){Text("回到最新")}
+            }
+            if(!typing&&!compact&&!recording&&!finishing&&pausedSession==null){
                 current?.takeIf{it.items.isNotEmpty()&&sessions.any{saved->saved.time==it.time}}?.let{session->
                     TextButton(onClick={viewed=session.time;navigate("detail")},modifier=Modifier.align(Alignment.End)){
                         Text("查看记录",fontSize=13.sp)
                     }
                 }
             }
-                    ConversationControls(compact,onKeyboard={typing=true},backdrop=if(vellum)backdrop else null)
-                }
+            if(typing){
+                QuickInputBar(onSent={following=true;closeInput()},onClose={closeInput()})
+            }else{
+                ConversationControls(compact,onKeyboard={typing=true})
             }
-            if(typing)QuickInputBar(onSent={following=true;closeInput()},onClose={closeInput()})
         }
     }
-    @Composable private fun ConversationControls(compact:Boolean,onKeyboard:()->Unit,backdrop:FrostBackdrop?=null){
+    @Composable private fun ConversationControls(compact:Boolean,onKeyboard:()->Unit){
         val scheme=MaterialTheme.colorScheme
         val paused=pausedSession!=null
         val running=recording&&!finishing
         val canToggle=!finishing&&(running||pending==0)
-        Surface(color=vellumPanelColor(),shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().padding(bottom=if(compact)4.dp else 8.dp).vellumGlass(RoundedCornerShape(16.dp),backdrop=backdrop)){
+        Surface(color=scheme.surfaceVariant,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().padding(bottom=if(compact)4.dp else 8.dp)){
             Column(Modifier.fillMaxWidth()){
                 // Full-width keyboard entry, with a centered glyph and a large touch target.
                 Box(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable(enabled=!finishing,role=androidx.compose.ui.semantics.Role.Button,onClick=onKeyboard)
@@ -2770,15 +2740,6 @@ class MainActivity : ComponentActivity() {
         val supported=balanceSupported
         val canQuery=canQueryBalance
         Column(Modifier.fillMaxWidth().padding(top=4.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
-            SettingsSection("外观",footer="细纸纹与局部背景采样模糊。设备不支持时使用轻量磨砂；关闭后恢复纯色界面。"){
-                Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                        Text("Vellum",fontSize=16.sp,fontWeight=FontWeight.Medium)
-                        Text("纸纹与磨砂",fontSize=12.sp,color=scheme.onSurfaceVariant)
-                    }
-                    Switch(checked=vellum,onCheckedChange={vellum=it;archive.setVellum(it)})
-                }
-            }
             SettingsSection("对话语言",footer="可直接在对话页顶部切换语言。"){
                 var nativeMenu by remember{mutableStateOf(false)}
                 var partnerMenu by remember{mutableStateOf(false)}

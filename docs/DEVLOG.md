@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 47: retire Vellum and backdrop sampling experiment after device feedback; restore Build 44 solid-color UI, retaining all assistant and conversation improvements. No user data migration or deletion.
+
 - Build 46: subtle pixel-scale paper grain; real in-app backdrop sampling at reduced resolution for conversation controls and assistant composer, separable software blur, measured scrolling insets, continuous navigation chrome. Unsupported capture falls back to neutral translucent material.
 
 - Build 45: Vellum appearance, cached procedural paper grain, selective translucent frosted surfaces, light/dark palette and persisted solid-theme fallback. No real-time backdrop blur.

@@ -32,6 +32,4 @@ class Archive(context: Context) {
     fun setNativeLanguage(value:String){prefs.edit().putString("native_language",value).apply()}
     fun partnerLanguage()=prefs.getString("partner_language","ru")?.takeIf{it in setOf("zh","ru","en")}?: "ru"
     fun setPartnerLanguage(value:String){prefs.edit().putString("partner_language",value).apply()}
-    fun vellumEnabled()=prefs.getBoolean("vellum",true)
-    fun setVellum(value:Boolean){prefs.edit().putBoolean("vellum",value).apply()}
 }
