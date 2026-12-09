@@ -495,18 +495,19 @@ class MainActivity : ComponentActivity() {
             confirmButton={TextButton(onClick={balanceDialog=false;previousPage=page;navigate("settings")}){Text("查看余额")}},
             dismissButton={TextButton(onClick={balanceDialog=false}){Text("关闭")}})
     }
-    @Composable private fun NetworkModeButton(online:Boolean, description:String, onCamera:Boolean=false, onClick:()->Unit){
+    @Composable private fun NetworkModeButton(online:Boolean, description:String, onCamera:Boolean=false, unavailable:Boolean=false, onClick:()->Unit){
         val tint=when{
-            !online -> if(onCamera || isSystemInDarkTheme()) Color(0xFFFFB568) else Color(0xFFB85C08)
+            unavailable -> if(onCamera || isSystemInDarkTheme()) Color(0xFFFFB568) else Color(0xFFB85C08)
             onCamera -> Color.White
-            else -> MaterialTheme.colorScheme.primary
+            online -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
         val interaction=remember{MutableInteractionSource()}
         val pressed by interaction.collectIsPressedAsState()
         val scale by animateFloatAsState(if(pressed).88f else 1f,tween(if(pressed)80 else 160),label="network press")
         val ink by animateColorAsState(tint,tween(180),label="network ink")
         IconButton(onClick=onClick,modifier=Modifier.size(44.dp).semantics{contentDescription=description},interactionSource=interaction){
-            NavGlyph(if(online)"network" else "offline",ink,Modifier.size(22.dp).graphicsLayer{scaleX=scale;scaleY=scale})
+            NavGlyph(if(unavailable)"cloud_unavailable" else if(online)"cloud_mode" else "local_mode",ink,Modifier.size(22.dp).graphicsLayer{scaleX=scale;scaleY=scale})
         }
     }
     @Composable private fun ModeIndicator(){
@@ -517,10 +518,10 @@ class MainActivity : ComponentActivity() {
             else -> "网络模式，切换模式"
         }
         Box{
-            NetworkModeButton(cloud && networkConnected,description){expanded=true}
+            NetworkModeButton(cloud,description,unavailable=cloud&&!networkConnected){expanded=true}
             DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
-                DropdownMenuItem(text={Text("纯本地模式")},trailingIcon={if(!cloud)Text("✓",color=MaterialTheme.colorScheme.primary)},onClick={changeMode(false);expanded=false})
-                DropdownMenuItem(text={Text(if(cloud&&!networkConnected)"网络模式（当前无网络）" else "网络模式")},trailingIcon={if(cloud)Text("✓",color=MaterialTheme.colorScheme.primary)},onClick={changeMode(true);expanded=false})
+                DropdownMenuItem(text={Text("本地模式")},leadingIcon={NavGlyph("local_mode",MaterialTheme.colorScheme.onSurfaceVariant,Modifier.size(21.dp))},trailingIcon={if(!cloud)Text("✓",color=MaterialTheme.colorScheme.primary)},onClick={changeMode(false);expanded=false})
+                DropdownMenuItem(text={Text(if(!networkConnected)"联网模式（无网络）" else "联网模式")},leadingIcon={NavGlyph(if(networkConnected)"cloud_mode" else "cloud_unavailable",MaterialTheme.colorScheme.onSurfaceVariant,Modifier.size(21.dp))},trailingIcon={if(cloud)Text("✓",color=MaterialTheme.colorScheme.primary)},onClick={changeMode(true);expanded=false})
             }
         }
     }
@@ -617,18 +618,28 @@ class MainActivity : ComponentActivity() {
                 moveTo(points[0].first*w,points[0].second*h);points.drop(1).forEach{lineTo(it.first*w,it.second*h)};if(close)close()
             }
             when(id){
-                "network","offline"->{
-                    // Optically centered signal shape, with a separate warning outside the arcs.
-                    val offline=id=="offline"
-                    val shift=if(offline)-.085f else 0f
-                    val k=if(offline).79f else 1f
-                    fun x(v:Float)=w*(.5f+(v-.5f)*k+shift)
-                    fun y(v:Float)=h*v
-                    outline(Path().apply{moveTo(x(.12f),y(.34f));quadraticTo(x(.50f),y(.06f),x(.88f),y(.34f))})
-                    outline(Path().apply{moveTo(x(.25f),y(.49f));quadraticTo(x(.50f),y(.30f),x(.75f),y(.49f))})
-                    outline(Path().apply{moveTo(x(.37f),y(.64f));quadraticTo(x(.50f),y(.53f),x(.63f),y(.64f))})
-                    drawCircle(color,w*.055f,Offset(x(.50f),y(.78f)))
-                    if(offline){line(.86f,.50f,.86f,.70f);drawCircle(color,w*.043f,Offset(w*.86f,h*.81f))}
+                "cloud_mode","cloud_unavailable"->{
+                    val warn=id=="cloud_unavailable"
+                    val sx=if(warn).77f else 1f
+                    fun x(v:Float)=w*v*sx
+                    outline(Path().apply{
+                        moveTo(x(.27f),h*.74f)
+                        cubicTo(x(.03f),h*.74f,x(.03f),h*.40f,x(.26f),h*.38f)
+                        cubicTo(x(.28f),h*.12f,x(.66f),h*.10f,x(.71f),h*.40f)
+                        cubicTo(x(.99f),h*.34f,x(1.02f),h*.74f,x(.78f),h*.74f)
+                        lineTo(x(.27f),h*.74f);close()
+                    })
+                    if(warn){line(.91f,.38f,.91f,.58f);drawCircle(color,w*.043f,Offset(w*.91f,h*.72f))}
+                }
+                "local_mode"->{
+                    drawRoundRect(color,Offset(w*.21f,h*.21f),Size(w*.58f,h*.58f),
+                        androidx.compose.ui.geometry.CornerRadius(w*.10f),style=Stroke(st))
+                    drawRoundRect(color,Offset(w*.38f,h*.38f),Size(w*.24f,h*.24f),
+                        androidx.compose.ui.geometry.CornerRadius(w*.035f),style=Stroke(st))
+                    for(t in listOf(.36f,.64f)){
+                        line(t,.08f,t,.21f);line(t,.79f,t,.92f)
+                        line(.08f,t,.21f,t);line(.79f,t,.92f,t)
+                    }
                 }
                 "face_flip"->{
                     // Outer-only circular arrows: one outer-facing barb per arc, no inner crossing.
@@ -1191,7 +1202,7 @@ class MainActivity : ComponentActivity() {
                         Text("拍照翻译",fontSize=18.sp,fontWeight=FontWeight.Medium,color=Color.White,modifier=Modifier.weight(1f))
                         if(recording)Text("传译中",fontSize=12.sp,color=Color(0xFFFF7069))
                         Spacer(Modifier.width(12.dp))
-                        NetworkModeButton(online,if(online)"网络模式，查看隐私说明" else "离线模式，查看隐私说明",onCamera=true){privacyNotice=true}
+                        NetworkModeButton(cloud,if(online)"联网模式，查看隐私说明" else if(cloud)"联网不可用，查看隐私说明" else "本地模式，查看隐私说明",onCamera=true,unavailable=cloud&&!online){privacyNotice=true}
                     }
                     if(frozen==null){
                         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -1850,11 +1861,14 @@ class MainActivity : ComponentActivity() {
             }
             val canSend=assistantAvailable()&&assistantPrivateDraft.isNotBlank()&&assistantProposal==null
             Surface(shape=RoundedCornerShape(23.dp),color=scheme.surfaceVariant,modifier=Modifier.fillMaxWidth()){
-                Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(start=15.dp,end=7.dp,top=6.dp,bottom=6.dp),verticalAlignment=Alignment.Bottom){
-                    BasicTextField(assistantPrivateDraft,{assistantPrivateDraft=it.take(4000)},modifier=Modifier.weight(1f).padding(top=10.dp,bottom=10.dp,end=8.dp)
+                Row(Modifier.fillMaxWidth().padding(start=15.dp,end=7.dp,top=7.dp,bottom=7.dp),verticalAlignment=Alignment.CenterVertically){
+                    BasicTextField(assistantPrivateDraft,{assistantPrivateDraft=it.take(4000)},modifier=Modifier.weight(1f).heightIn(min=38.dp).padding(end=8.dp)
                         .semantics{contentDescription="与助手交流"},textStyle=TextStyle(fontSize=16.sp,lineHeight=24.sp,color=scheme.onSurface),
                         cursorBrush=SolidColor(scheme.primary),maxLines=5,decorationBox={inner->
-                            Box{if(assistantPrivateDraft.isEmpty())Text("给助手发消息",fontSize=16.sp,color=scheme.onSurfaceVariant);inner()}
+                            Box(Modifier.fillMaxWidth().heightIn(min=38.dp).padding(vertical=7.dp),contentAlignment=Alignment.CenterStart){
+                                if(assistantPrivateDraft.isEmpty())Text("给助手发消息",fontSize=16.sp,lineHeight=24.sp,color=scheme.onSurfaceVariant)
+                                inner()
+                            }
                         })
                     val actionable=assistantPrivateBusy||canSend
                     Box(Modifier.size(38.dp).clip(androidx.compose.foundation.shape.CircleShape)
@@ -2459,54 +2473,84 @@ class MainActivity : ComponentActivity() {
         val scheme=MaterialTheme.colorScheme
         var opened by remember{mutableStateOf<Long?>(null)}
         var confirming by remember{mutableStateOf<Long?>(null)}
+        var search by remember{mutableStateOf("")}
         fun close(){opened=null;confirming=null}
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable{navigate("terms")},verticalAlignment=Alignment.CenterVertically){
-            NavGlyph("terms",scheme.primary,Modifier.size(23.dp))
-            Text("词库",fontSize=16.sp,modifier=Modifier.weight(1f).padding(start=14.dp))
-            NavGlyph("back",scheme.onSurfaceVariant,Modifier.size(18.dp).rotate(180f))
+        val approved=terms.count{it.approved}
+        val waiting=terms.size-approved
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(scheme.surfaceVariant)
+            .clickable{navigate("terms")}.padding(horizontal=12.dp,vertical=12.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            TabGlyph("notes",scheme.primary,Modifier.size(25.dp))
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text("词库",fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium)
+                Text("$approved 个术语"+if(waiting>0)" · $waiting 个待确认" else "",fontSize=12.sp,lineHeight=17.sp,color=scheme.onSurfaceVariant)
+            }
+            NavGlyph("back",scheme.onSurfaceVariant,Modifier.size(17.dp).rotate(180f))
         }
-        HorizontalDivider(color=scheme.outline.copy(alpha=.55f))
+        Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("会话记录",fontSize=17.sp,lineHeight=24.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+            Text("${sessions.size} 条",fontSize=12.sp,color=scheme.onSurfaceVariant)
+        }
         if(sessions.isEmpty()){
-            Column(Modifier.fillMaxWidth().padding(top=55.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
-                NavGlyph("notes",scheme.onSurfaceVariant.copy(alpha=.6f),Modifier.size(42.dp))
-                Text("暂无会话",fontSize=15.sp,fontWeight=FontWeight.Normal,color=scheme.onSurfaceVariant)
+            Box(Modifier.fillMaxWidth().padding(vertical=44.dp),contentAlignment=Alignment.Center){
+                Text("暂无会话记录",fontSize=14.sp,color=scheme.onSurfaceVariant)
             }
             return
         }
-        val dateFormat=java.text.SimpleDateFormat("yyyy年 M月 d日",Locale.CHINA)
-        sessions.groupBy{dateFormat.format(java.util.Date(it.time))}.forEach{(day,entries)->
-            val collapsed=day in collapsedRecordDays
-            Row(Modifier.fillMaxWidth().clickable{
-                close()
-                collapsedRecordDays=if(collapsed)collapsedRecordDays-day else collapsedRecordDays+day
-            }.semantics{contentDescription=day+if(collapsed)"，展开" else "，折叠"}.padding(horizontal=4.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(day,fontSize=16.sp,fontWeight=FontWeight.Medium,color=scheme.onSurface)
-                Text(java.text.SimpleDateFormat("EEEE",Locale.CHINA).format(java.util.Date(entries.first().time)),fontSize=12.sp,color=scheme.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                if(collapsed)Text(entries.size.toString(),fontSize=12.sp,color=scheme.onSurfaceVariant)
-                Canvas(Modifier.size(16.dp).rotate(if(collapsed)-90f else 0f)){
-                    val w=size.width;val h=size.height
-                    drawPath(Path().apply{moveTo(w*.22f,h*.38f);lineTo(w*.5f,h*.66f);lineTo(w*.78f,h*.38f)},scheme.onSurfaceVariant,style=Stroke(1.6.dp.toPx(),cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round))
+        Surface(shape=RoundedCornerShape(10.dp),color=scheme.surfaceVariant){
+            Row(Modifier.fillMaxWidth().heightIn(min=44.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                Canvas(Modifier.size(16.dp)){
+                    drawCircle(scheme.onSurfaceVariant,size.width*.30f,center=Offset(size.width*.40f,size.height*.40f),style=Stroke(1.6.dp.toPx()))
+                    drawLine(scheme.onSurfaceVariant,Offset(size.width*.63f,size.height*.63f),Offset(size.width*.90f,size.height*.90f),1.6.dp.toPx(),StrokeCap.Round)
                 }
+                BasicTextField(search,{search=it;close()},singleLine=true,modifier=Modifier.weight(1f).semantics{contentDescription="搜索会话"},
+                    textStyle=TextStyle(color=scheme.onSurface,fontSize=14.sp,lineHeight=20.sp),cursorBrush=SolidColor(scheme.primary),
+                    decorationBox={inner->Box{if(search.isEmpty())Text("搜索会话内容",fontSize=14.sp,color=scheme.onSurfaceVariant);inner()}})
+                if(search.isNotBlank())IconButton(onClick={search="";close()},modifier=Modifier.size(34.dp)){NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(18.dp))}
             }
-            AnimatedVisibility(visible=!collapsed){
-            Surface(shape=RoundedCornerShape(16.dp),color=scheme.surface){
+        }
+        val filtered=remember(sessions,search){
+            val q=search.trim()
+            sessions.filter{session->q.isBlank()||session.title.contains(q,true)||session.summary.contains(q,true)||
+                session.items.any{it.raw.contains(q,true)||it.corrected.contains(q,true)||it.translated.contains(q,true)}}
+                .sortedByDescending{it.time}
+        }
+        if(filtered.isEmpty()){Text("没有匹配的会话",fontSize=14.sp,color=scheme.onSurfaceVariant,modifier=Modifier.padding(vertical=24.dp));return}
+        val dateFormat=java.text.SimpleDateFormat("yyyy年 M月 d日",Locale.CHINA)
+        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(14.dp)){
+            filtered.groupBy{dateFormat.format(java.util.Date(it.time))}.forEach{(day,entries)->
+                val collapsed=search.isBlank()&&day in collapsedRecordDays
+                val rotation by animateFloatAsState(if(collapsed)-90f else 0f,tween(160),label="date group")
                 Column(Modifier.fillMaxWidth()){
-                    entries.forEachIndexed{i,session->
-                        key(session.time){
-                            if(i>0)HorizontalDivider(Modifier.padding(start=16.dp),color=scheme.outline.copy(alpha=.45f))
-                            SwipeSessionRow(session,opened==session.time,confirming==session.time,canDeleteSession(session.time),
-                                onOpen={if(opened!=session.time){opened=session.time;confirming=null}},
-                                onClose={if(opened==session.time)close()},
-                                onTap={if(opened!=null)close() else {viewed=session.time;navigate("detail")}},
-                                onDelete={if(canDeleteSession(session.time)){
-                                    if(confirming==session.time){deleteSession(session.time);close()}
-                                    else {opened=session.time;confirming=session.time}
-                                }})
+                    Row(Modifier.fillMaxWidth().heightIn(min=38.dp).clickable(enabled=search.isBlank()){
+                        close()
+                        collapsedRecordDays=if(collapsed)collapsedRecordDays-day else collapsedRecordDays+day
+                    }.semantics{contentDescription=day+if(collapsed)"，展开" else "，折叠"},
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(day,fontSize=13.sp,lineHeight=19.sp,fontWeight=FontWeight.Medium,color=scheme.onSurfaceVariant)
+                        Spacer(Modifier.weight(1f))
+                        Text(entries.size.toString(),fontSize=12.sp,color=scheme.onSurfaceVariant)
+                        NavGlyph("down",scheme.onSurfaceVariant,Modifier.size(14.dp).rotate(rotation))
+                    }
+                    HorizontalDivider(color=scheme.outline.copy(alpha=.55f),thickness=.5.dp)
+                    AnimatedVisibility(visible=!collapsed){
+                        Column(Modifier.fillMaxWidth()){
+                            entries.forEachIndexed{i,session->
+                                key(session.time){
+                                    if(i>0)HorizontalDivider(color=scheme.outline.copy(alpha=.40f),thickness=.5.dp)
+                                    SwipeSessionRow(session,opened==session.time,confirming==session.time,canDeleteSession(session.time),
+                                        onOpen={if(opened!=session.time){opened=session.time;confirming=null}},
+                                        onClose={if(opened==session.time)close()},
+                                        onTap={if(opened!=null)close() else {viewed=session.time;navigate("detail")}},
+                                        onDelete={if(canDeleteSession(session.time)){
+                                            if(confirming==session.time){deleteSession(session.time);close()}
+                                            else {opened=session.time;confirming=session.time}
+                                        }})
+                                }
+                            }
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -2541,52 +2585,48 @@ class MainActivity : ComponentActivity() {
                         dragging=false
                     })
                 .semantics{if(enabled)customActions=listOf(CustomAccessibilityAction(if(confirm)"确认删除记录" else "删除记录"){onDelete();true})}
-                .clickable(onClick=onTap).padding(horizontal=16.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically){
+                .clickable(onClick=onTap).padding(vertical=12.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(java.text.SimpleDateFormat("HH:mm",Locale.ROOT).format(java.util.Date(session.time)),fontSize=13.sp,lineHeight=21.sp,
+                    color=scheme.onSurfaceVariant,modifier=Modifier.width(44.dp))
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Text(timeLabel(session.time),fontSize=12.sp,color=scheme.onSurfaceVariant)
-                        if(needsSessionSummary(session)){
-                            Spacer(Modifier.weight(1f))
-                            Text(if(summaryBusy==session.time)"整理中…" else "待整理",fontSize=11.sp,color=scheme.onSurfaceVariant)
-                        }
+                    val excerpt=remember(session){
+                        val summary=replyBlocks(session.summary).firstOrNull{it.kind==ReplyBlockKind.PARAGRAPH||it.kind==ReplyBlockKind.BULLET||it.kind==ReplyBlockKind.NUMBERED}?.text.orEmpty()
+                        val first=session.items.firstOrNull{it.soundEvent.isBlank()&&(it.translated.isNotBlank()||it.raw.isNotBlank())}
+                        replySpans(summary.ifBlank{first?.translated?.ifBlank{first.raw}.orEmpty()}).joinToString(""){it.text}.replace(Regex("\\s+")," ").trim().ifBlank{"会话记录"}
                     }
-                    Text(session.summary.ifBlank{session.items.firstOrNull()?.translated?.ifBlank{session.items.first().raw}.orEmpty()}.ifBlank{"${session.items.size} 段语音"},fontSize=15.sp,color=scheme.onSurface,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text(excerpt,fontSize=15.sp,lineHeight=22.sp,color=scheme.onSurface,fontWeight=FontWeight.Normal,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text("${session.items.size} 条记录"+when{summaryBusy==session.time->" · 整理中…";needsSessionSummary(session)->" · 待整理";session.summary.isNotBlank()->" · 有纪要";else->""},
+                        fontSize=11.sp,lineHeight=16.sp,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
-                Text("›",fontSize=24.sp,color=scheme.onSurfaceVariant,modifier=Modifier.padding(start=12.dp))
+                NavGlyph("back",scheme.onSurfaceVariant,Modifier.padding(top=3.dp).size(15.dp).rotate(180f))
             }
         }
     }
     @Composable private fun DetailPage() {
         val s=sessions.firstOrNull{it.time==viewed}
         if(s==null){Text("记录不存在");return}
-        Text(java.text.SimpleDateFormat("yyyy年 M月 d日 HH:mm",Locale.CHINA).format(java.util.Date(s.time)),fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+        Text(java.text.SimpleDateFormat("yyyy年 M月 d日 HH:mm",Locale.CHINA).format(java.util.Date(s.time)),fontSize=17.sp,lineHeight=24.sp,fontWeight=FontWeight.Medium)
         Panel {
-            Text("会话纪要",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+            Text("会话纪要",fontSize=16.sp,lineHeight=23.sp,fontWeight=FontWeight.Medium)
             if(s.summary.isBlank()){
                 Text(if(summaryBusy==s.time)"正在生成纪要…" else summaryBlocker()?:"记录已保存，可进行 AI 整理",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=14.sp)
                 if(needsSessionSummary(s))Text("离线保存的会话也可在联网后生成纪要。",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            else SelectionContainer{
-                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    s.summary.lineSequence().filter{it.isNotBlank()}.forEach{line->
-                        val heading=line.trim().startsWith("## ")
-                        Text(if(heading)line.trim().removePrefix("## ") else line.trim().replace("**",""),
-                            fontSize=if(heading)16.sp else 14.sp,lineHeight=if(heading)23.sp else 21.sp,
-                            fontWeight=if(heading)FontWeight.SemiBold else FontWeight.Normal,
-                            modifier=Modifier.padding(top=if(heading)8.dp else 0.dp))
-                    }
-                }
-            }
+            else AssistantReplyText(s.summary,onCopy={copyText(it)})
             if(summaryBlocker()==null)summaryErrors[s.time]?.let{Text(it,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             Row(verticalAlignment=Alignment.CenterVertically){
                 TextButton(onClick={summarize(s)},enabled=summaryBusy==null&&summaryBlocker()==null&&current?.takeIf{recording||finishing||pending>0||pausedSession!=null}?.time!=s.time&&summarySpeech(s.items).isNotEmpty(),shape=corner){NavGlyph("notes",LocalContentColor.current,Modifier.size(19.dp));Spacer(Modifier.width(7.dp));Text(if(summaryBusy==s.time)"整理中…" else if(s.summary.isBlank())"AI 整理" else "重新整理")}
                 if(s.summary.isNotBlank())TextButton(onClick={copyText(s.summary)}){Text("复制")}
             }
-            var confirm by remember {mutableStateOf(false)}
-            TextButton(onClick={confirm=true},enabled=canDeleteSession(s.time)){Text("删除记录")}
-            if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("删除此会话？")},confirmButton={TextButton(onClick={deleteSession(s.time);navigate("notes")}){Text("删除")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
         }
-        Panel{s.items.forEachIndexed{i,item->if(newGroup(s.items,i))GroupTime(item);CaptionPair(item,s.time,i)}}
+        Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
+            Text("原始记录",fontSize=16.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+            Text("${s.items.size} 条",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(Modifier.fillMaxWidth()){s.items.forEachIndexed{i,item->if(newGroup(s.items,i))GroupTime(item);CaptionPair(item,s.time,i)}}
+        var confirm by remember{mutableStateOf(false)}
+        TextButton(onClick={confirm=true},enabled=canDeleteSession(s.time),colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.error)){Text("删除记录")}
+        if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("删除此会话？")},confirmButton={TextButton(onClick={deleteSession(s.time);navigate("notes")}){Text("删除")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
     }
     private val defaultCategories=listOf("铁路与交通","工程与技术","计算机与电子","学术与教育","行政与手续","医疗与健康","生活与购物","其他","未分类")
     @Composable private fun TermsPage(){
@@ -2606,13 +2646,13 @@ class MainActivity : ComponentActivity() {
             (search.isBlank()||it.ru.contains(search,true)||it.zh.contains(search,true)||it.example.contains(search,true)||it.category.contains(search,true))}
         Row(verticalAlignment=Alignment.CenterVertically){
             Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(12.dp),modifier=Modifier.weight(1f)){
-                Row(Modifier.padding(horizontal=12.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.padding(horizontal=12.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
                     Canvas(Modifier.size(17.dp)){drawCircle(iconColor,size.width*.32f,center=Offset(size.width*.42f,size.height*.42f),style=Stroke(1.7.dp.toPx()));drawLine(iconColor,Offset(size.width*.65f,size.height*.65f),Offset(size.width*.95f,size.height*.95f),1.7.dp.toPx(),StrokeCap.Round)}
                     Spacer(Modifier.width(8.dp))
                     BasicTextField(search,{search=it},singleLine=true,modifier=Modifier.weight(1f),textStyle=TextStyle(color=MaterialTheme.colorScheme.onSurface,fontSize=15.sp),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),decorationBox={inner->Box{if(search.isEmpty())Text("搜索术语",fontSize=15.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
                 }
             }
-            IconButton(onClick={adding=true;editing=null}){Text("+",fontSize=29.sp,color=MaterialTheme.colorScheme.primary)}
+            IconButton(onClick={adding=true;editing=null}){Text("+",fontSize=24.sp,color=MaterialTheme.colorScheme.primary)}
         }
         Surface(shape=RoundedCornerShape(10.dp),color=MaterialTheme.colorScheme.surfaceVariant){
             Row(Modifier.fillMaxWidth().padding(3.dp)){
@@ -2640,18 +2680,18 @@ class MainActivity : ComponentActivity() {
         }
         filtered.groupBy{it.category}.toSortedMap().forEach{(group,entries)->
             Text(group,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(start=6.dp,top=6.dp))
-            Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surface){
+            Surface(shape=RoundedCornerShape(0.dp),color=MaterialTheme.colorScheme.surface){
                 Column(Modifier.fillMaxWidth()){
                     entries.sortedWith(compareByDescending<Term>{it.count}.thenBy{it.ru.lowercase()}).forEachIndexed{i,t->
-                        if(i>0)HorizontalDivider(Modifier.padding(start=16.dp),color=MaterialTheme.colorScheme.outline.copy(alpha=.45f))
-                        Row(Modifier.fillMaxWidth().clickable{editing=t}.padding(horizontal=16.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+                        if(i>0)HorizontalDivider(color=MaterialTheme.colorScheme.outline.copy(alpha=.45f))
+                        Row(Modifier.fillMaxWidth().clickable{editing=t}.padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                Text(t.ru,fontSize=17.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                Text(t.zh,fontSize=14.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Text(t.ru,fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Text(t.zh,fontSize=13.sp,lineHeight=19.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                             Text(if(t.count>1)"${t.count} 次" else "",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             if(!t.approved)TextButton(onClick={terms=terms.map{if(it==t)it.copy(approved=true)else it};archive.saveTerms(terms)}){Text("确认")}
-                            else Text(" ›",fontSize=22.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            else NavGlyph("back",MaterialTheme.colorScheme.onSurfaceVariant,Modifier.padding(start=8.dp).size(15.dp).rotate(180f))
                         }
                     }
                 }

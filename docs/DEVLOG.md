@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 48: center assistant composer text and send button, cloud/local-chip mode icons with distinct unavailable state, searchable flat date-grouped library and compact glossary rows.
+
 - Build 47: retire Vellum and backdrop sampling experiment after device feedback; restore Build 44 solid-color UI, retaining all assistant and conversation improvements. No user data migration or deletion.
 
 - Build 46: subtle pixel-scale paper grain; real in-app backdrop sampling at reduced resolution for conversation controls and assistant composer, separable software blur, measured scrolling insets, continuous navigation chrome. Unsupported capture falls back to neutral translucent material.
