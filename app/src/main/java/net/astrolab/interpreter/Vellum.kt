@@ -36,10 +36,10 @@ private object PaperGrain {
         val random=Random(2719)
         val pixels=IntArray(n*n)
         val base=if(dark) intArrayOf(25,27,30) else intArrayOf(245,246,243)
-        val coarse=Array(32){IntArray(32){random.nextInt(-3,4)}}
+
         for(y in 0 until n)for(x in 0 until n){
-            val grain=random.nextInt(-9,10)+coarse[y/8][x/8]
-            val fiber=if(random.nextInt(100)<3)random.nextInt(-9,0) else 0
+            val grain=random.nextInt(-3,4)
+            val fiber=if(random.nextInt(100)<2)-2 else 0
             val v=grain+fiber
             val r=(base[0]+v).coerceIn(0,255)
             val g=(base[1]+v).coerceIn(0,255)
@@ -55,7 +55,7 @@ internal fun Modifier.vellumPaper(enabled:Boolean,dark:Boolean):Modifier {
     return drawWithCache {
         val tile=PaperGrain.tile(dark)
         val shader=BitmapShader(tile,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
-        shader.setLocalMatrix(Matrix().apply{setScale(density*.65f,density*.65f)})
+        shader.setLocalMatrix(Matrix().apply{setScale(1f,1f)})
         val paint=Paint(Paint.FILTER_BITMAP_FLAG).apply{this.shader=shader}
         onDrawBehind{drawIntoCanvas{it.nativeCanvas.drawRect(0f,0f,size.width,size.height,paint)}}
     }
@@ -66,15 +66,19 @@ internal fun Modifier.vellumPaper(enabled:Boolean,dark:Boolean):Modifier {
 @Composable internal fun Modifier.vellumGlass(
     shape:Shape=RoundedCornerShape(18.dp),
     plain:Color=MaterialTheme.colorScheme.surfaceVariant,
-    rim:Boolean=true
+    rim:Boolean=true,
+    backdrop:FrostBackdrop?=null
 ):Modifier {
     if(!LocalVellum.current)return clip(shape).background(plain)
     val dark=LocalVellumDark.current
-    val tint=if(dark) listOf(Color(0xFF444A53).copy(alpha=.69f),Color(0xFF272D35).copy(alpha=.84f))
-        else listOf(Color.White.copy(alpha=.78f),Color(0xFFE9EDF2).copy(alpha=.68f))
+    val fallback=if(backdrop==null)false else remember(backdrop){derivedStateOf{backdrop.frame==null}}.value
+    val tint=if(fallback) listOf(if(dark)Color(0xFF292D32) else Color(0xFFF7F8F6),
+        if(dark)Color(0xFF24272B) else Color(0xFFF0F2F1))
+    else if(dark) listOf(Color(0xFF2E3237).copy(alpha=.60f),Color(0xFF25292E).copy(alpha=.66f))
+        else listOf(Color(0xFFF8F9F7).copy(alpha=.58f),Color(0xFFF1F3F2).copy(alpha=.68f))
     val edge=if(dark)listOf(Color.White.copy(alpha=.17f),Color.Black.copy(alpha=.24f))
-        else listOf(Color.White.copy(alpha=.94f),Color(0xFF909CA9).copy(alpha=.29f))
-    val layer=clip(shape).background(Brush.verticalGradient(tint),shape)
+        else listOf(Color.White.copy(alpha=.84f),Color(0xFFA1A9AF).copy(alpha=.19f))
+    val layer=clip(shape).frostSample(backdrop).background(Brush.verticalGradient(if(!rim&&backdrop==null)listOf(tint.first(),tint.first()) else tint),shape)
     return if(rim)layer.border(.75.dp,Brush.verticalGradient(edge),shape) else layer
 }
 
