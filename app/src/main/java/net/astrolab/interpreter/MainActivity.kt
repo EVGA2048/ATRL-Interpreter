@@ -38,6 +38,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -333,8 +334,8 @@ class MainActivity : ComponentActivity() {
                                 if(cloud&&balanceSupported&&api.key.isNotBlank()&&balanceError.isBlank()&&lowApiBalance(balance,balanceThresholds)&&parent==null)BalanceWarningIcon()
                                 if(page in listOf("text","live","remote"))ModeIndicator()
                                 if(page=="assistant"){
-                                    IconButton(onClick={assistantMemoryDialog=true},modifier=Modifier.size(44.dp)){NavGlyph("terms",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="助手记忆"})}
-                                    IconButton(onClick={assistantNewChat=true},modifier=Modifier.size(44.dp)){NavGlyph("new_chat",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="清空并开始新对话"})}
+                                    IconButton(onClick={loadAssistant();assistantHistoryDialog=true},modifier=Modifier.size(44.dp)){NavGlyph("chat_history",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="历史对话"})}
+                                    IconButton(onClick={startAssistantThread()},modifier=Modifier.size(44.dp)){NavGlyph("new_chat",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="新建对话"})}
                                     IconButton(onClick={assistantOptions=true},modifier=Modifier.size(44.dp)){NavGlyph("more",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="助手选项"})}
                                 }
                                 if(parent==null&&page!="assistant")IconButton(onClick={previousPage=page;navigate("settings")},modifier=Modifier.size(44.dp)){NavGlyph("settings",scheme.onSurfaceVariant,Modifier.size(22.dp))}
@@ -560,7 +561,7 @@ class MainActivity : ComponentActivity() {
     }
     private var previousPage="text"
     private fun navigate(to:String){
-        if(page=="assistant"&&to!="assistant"){assistantOptions=false;assistantNewChat=false;cancelPrivateAssistant()}
+        if(page=="assistant"&&to!="assistant"){assistantOptions=false;assistantHistoryDialog=false;cancelPrivateAssistant()}
         page=to;message=""
         if(to=="live")warmRecognition()
     }
@@ -689,6 +690,11 @@ class MainActivity : ComponentActivity() {
                             line(ex+.025f,ey-.19f,ex,ey)
                         }
                     }
+                }
+                "chat_history"->{
+                    drawArc(color,-90f,303f,false,Offset(w*.14f,h*.14f),Size(w*.72f,h*.72f),style=Stroke(st,cap=StrokeCap.Round))
+                    line(.14f,.20f,.14f,.50f);line(.14f,.50f,.42f,.50f)
+                    line(.50f,.28f,.50f,.51f);line(.50f,.51f,.67f,.60f)
                 }
                 "new_chat"->{
                     outline(Path().apply{moveTo(w*.55f,h*.14f);lineTo(w*.20f,h*.14f);quadraticTo(w*.11f,h*.14f,w*.11f,h*.23f);lineTo(w*.11f,h*.81f);quadraticTo(w*.11f,h*.89f,w*.20f,h*.89f);lineTo(w*.78f,h*.89f);quadraticTo(w*.87f,h*.89f,w*.87f,h*.80f);lineTo(w*.87f,h*.47f)})
@@ -1644,9 +1650,15 @@ class MainActivity : ComponentActivity() {
     private var assistantForeground by mutableStateOf(false)
     private var assistantPrivateBusy by mutableStateOf(false)
     private var assistantStage by mutableStateOf("")
-        private var assistantPrivateStatus by mutableStateOf("")
+    private var assistantPrivateStatus by mutableStateOf("")
     private var assistantPrivateDraft by mutableStateOf("")
     private var assistantChat by mutableStateOf<List<AssistantMessage>>(emptyList())
+    private var assistantThreads by mutableStateOf<List<AssistantThread>>(emptyList())
+    private var assistantThreadId by mutableLongStateOf(0L)
+    private var assistantTotalCount by mutableIntStateOf(0)
+    private var assistantWindowLimit=100
+    private val assistantDrafts=mutableMapOf<Long,String>()
+    private val assistantProposals=mutableMapOf<Long,MemoryChange>()
     private var assistantMemories by mutableStateOf<List<AssistantMemory>>(emptyList())
     private var assistantProposal by mutableStateOf<MemoryChange?>(null)
     private var assistantLoaded=false
@@ -1656,15 +1668,71 @@ class MainActivity : ComponentActivity() {
     private fun assistantAvailable()=assistantForeground&&cloud&&networkConnected&&api.key.isNotBlank()
     private fun loadAssistant(){
         if(assistantLoaded)return
-        runCatching{assistantMemories=assistantStore.memories();assistantChat=assistantStore.chat();assistantLoaded=true}
-            .onFailure{assistantPrivateStatus="本地助手数据库不可用"}
+        runCatching{
+            assistantMemories=assistantStore.memories()
+            assistantThreads=assistantStore.threads()
+            val saved=assistantStore.selectedThread()
+            val id=if(saved==0L||assistantThreads.any{it.id==saved})saved?:0L else assistantThreads.firstOrNull()?.id?:0L
+            assistantChat=if(id==0L)emptyList() else assistantStore.chat(id)
+            assistantTotalCount=if(id==0L)0 else assistantStore.messageCount(id)
+            assistantThreadId=id
+            assistantLoaded=true
+        }.onFailure{assistantPrivateStatus="本地助手数据库不可用"}
     }
     private fun cancelPrivateAssistant(){
         privateAssistantCall?.cancel();privateAssistantCall=null;assistantPrivateBusy=false;assistantStage=""
     }
+    private fun switchAssistantThread(id:Long):Boolean{
+        loadAssistant()
+        if(!assistantLoaded)return false
+        if(id==assistantThreadId)return true
+        return runCatching{
+            check(id==0L||assistantThreads.any{it.id==id})
+            val messages=if(id==0L)emptyList() else assistantStore.chat(id)
+            val count=if(id==0L)0 else assistantStore.messageCount(id)
+            cancelPrivateAssistant()
+            if(assistantPrivateDraft.isNotBlank())assistantDrafts[assistantThreadId]=assistantPrivateDraft else assistantDrafts.remove(assistantThreadId)
+            assistantProposal?.let{assistantProposals[assistantThreadId]=it}?:assistantProposals.remove(assistantThreadId)
+            assistantThreadId=id;assistantWindowLimit=100;assistantChat=messages;assistantTotalCount=count
+            assistantPrivateDraft=assistantDrafts.remove(id).orEmpty()
+            assistantProposal=assistantProposals.remove(id)
+            assistantPrivateStatus=""
+            assistantStore.selectThread(id)
+        }.onFailure{assistantPrivateStatus="无法打开对话"}.isSuccess
+    }
+    private fun startAssistantThread(){
+        if(switchAssistantThread(0L)){assistantHistoryDialog=false;assistantOptions=false}
+    }
+    private fun renameAssistantThread(id:Long,title:String):Boolean=runCatching{
+        assistantStore.renameThread(id,title)
+        assistantThreads=assistantStore.threads()
+    }.onFailure{assistantPrivateStatus="无法重命名对话"}.isSuccess
+    private fun deleteAssistantThread(id:Long):Boolean=runCatching{
+        if(id==assistantThreadId)cancelPrivateAssistant()
+        assistantStore.deleteThread(id)
+        assistantDrafts.remove(id);assistantProposals.remove(id)
+        if(id==assistantThreadId){
+            assistantThreadId=0;assistantChat=emptyList();assistantTotalCount=0;assistantWindowLimit=100
+            assistantPrivateDraft="";assistantProposal=null;assistantPrivateStatus=""
+            assistantStore.selectThread(0)
+        }
+        assistantThreads=assistantStore.threads()
+    }.onFailure{assistantPrivateStatus="无法删除对话"}.isSuccess
+    private fun loadEarlierAssistantChat():Boolean=runCatching{
+        val nextLimit=(assistantWindowLimit+100).coerceAtMost(assistantTotalCount)
+        val messages=assistantStore.chat(assistantThreadId,nextLimit)
+        assistantWindowLimit=nextLimit;assistantChat=messages
+    }.onFailure{assistantPrivateStatus="无法载入早期消息"}.isSuccess
     private fun appendAssistantChat(m:AssistantMessage):Boolean =
-        runCatching{assistantStore.append(m);assistantChat=assistantStore.chat()}
-            .onFailure{assistantPrivateStatus="无法保存助手会话"}.isSuccess
+        runCatching{
+            if(assistantThreadId==0L){
+                val id=assistantStore.createThread(m)
+                assistantThreadId=id;assistantStore.selectThread(id);assistantDrafts.remove(0L)
+            }else assistantStore.append(assistantThreadId,m)
+            assistantChat=assistantStore.chat(assistantThreadId,assistantWindowLimit)
+            assistantTotalCount=assistantStore.messageCount(assistantThreadId)
+            assistantThreads=assistantStore.threads()
+        }.onFailure{assistantPrivateStatus="无法保存助手会话"}.isSuccess
     private fun sendAssistantChat(){
         val text=assistantPrivateDraft.trim().take(4000)
         if(text.isBlank()||assistantPrivateBusy||assistantProposal!=null||!assistantAvailable())return
@@ -1676,17 +1744,20 @@ class MainActivity : ComponentActivity() {
     private fun requestAssistantReply(){
         if(assistantPrivateBusy||assistantProposal!=null||!assistantAvailable()||assistantChat.lastOrNull()?.user!=true)return
         assistantPrivateStatus="";assistantPrivateBusy=true;assistantStage="正在连接助手"
-        val config=api;val chat=assistantChat;val memories=assistantMemories;val history=if(assistantReadHistory)sessions else null
+        val threadId=assistantThreadId
+        val config=api;val chat=recentAssistantChat(assistantChat);val memories=assistantMemories;val history=if(assistantReadHistory)sessions else null
+        val hasOlder=assistantTotalCount>chat.size
         val native=nativeLanguage;val partner=partnerLanguage
         val cancel=AssistantCancellation();privateAssistantCall=cancel
         assistantPrivateWorker.execute{
-            val result=runCatching{assistantEngine.run(config,true,"",chat,memories,history,native,partner,"",cancel){stage->
+            val result=runCatching{assistantEngine.run(config,true,"",chat,memories,history,native,partner,"",cancel,
+                olderLookup=if(hasOlder){{query,offset->assistantStore.searchOlderChat(threadId,chat.size,query,offset,cancel::check)}} else null){stage->
                 runOnUiThread{if(privateAssistantCall===cancel)assistantStage=stage}
             }}
             runOnUiThread{
                 if(privateAssistantCall!==cancel)return@runOnUiThread
                 privateAssistantCall=null;assistantPrivateBusy=false;assistantStage=""
-                if(page!="assistant"||!assistantAvailable()||api!=config)return@runOnUiThread
+                if(page!="assistant"||assistantThreadId!=threadId||!assistantAvailable()||api!=config)return@runOnUiThread
                 result.onSuccess{
                     if(it.text.isNotBlank())appendAssistantChat(AssistantMessage(false,it.text))
                     else if(it.change==null){assistantPrivateStatus="未收到回复"}
@@ -1778,13 +1849,18 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var assistantOptions by mutableStateOf(false)
-    private var assistantNewChat by mutableStateOf(false)
+    private var assistantHistoryDialog by mutableStateOf(false)
     @Composable private fun AssistantPage(){
-        val scheme=MaterialTheme.colorScheme
         LaunchedEffect(Unit){loadAssistant()}
-        var clearConfirm by remember{mutableStateOf(false)}
+        key(assistantThreadId){AssistantThreadPage()}
+        if(assistantHistoryDialog)AssistantHistoryDialog()
+    }
+    @Composable private fun AssistantThreadPage(){
+        val scheme=MaterialTheme.colorScheme
         val chatList=rememberLazyListState()
-        val entries=assistantChat.takeLast(100)
+        val entries=assistantChat
+        val hasEarlier=assistantTotalCount>entries.size
+        val scrollScope=rememberCoroutineScope()
         val keyboard=LocalSoftwareKeyboardController.current
         val focus=LocalFocusManager.current
         var follow by remember{mutableStateOf(true)}
@@ -1795,12 +1871,18 @@ class MainActivity : ComponentActivity() {
         }
         val showRetry=!assistantPrivateBusy&&assistantProposal==null&&entries.lastOrNull()?.user==true
         val hasStatus=assistantPrivateBusy||assistantPrivateStatus.isNotBlank()||showRetry
-        val itemCount=entries.size+(if(assistantProposal!=null)1 else 0)+(if(hasStatus)1 else 0)
+        val itemCount=entries.size+(if(hasEarlier)1 else 0)+(if(assistantProposal!=null)1 else 0)+(if(hasStatus)1 else 0)
         LaunchedEffect(entries,assistantProposal,hasStatus,follow){
             if(follow&&itemCount>0)chatList.scrollToItem(itemCount-1)
         }
         fun submit(){follow=true;focus.clearFocus();keyboard?.hide();sendAssistantChat()}
         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            assistantThreads.firstOrNull{it.id==assistantThreadId}?.let{thread->
+                Row(Modifier.fillMaxWidth().clickable{assistantHistoryDialog=true}.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(thread.title,fontSize=13.sp,lineHeight=19.sp,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+                    NavGlyph("down",scheme.onSurfaceVariant,Modifier.size(15.dp))
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()){
                 if(entries.isEmpty()&&assistantProposal==null&&!hasStatus){
                     Column(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal=4.dp).verticalScroll(rememberScrollState()),
@@ -1823,6 +1905,18 @@ class MainActivity : ComponentActivity() {
                 }else{
                     LazyColumn(Modifier.fillMaxSize(),state=chatList,verticalArrangement=Arrangement.spacedBy(16.dp),
                         contentPadding=PaddingValues(top=12.dp,bottom=22.dp)){
+                        if(hasEarlier)item(key="earlier-messages"){
+                            Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+                                TextButton(onClick={
+                                    follow=false
+                                    val oldSize=entries.size
+                                    if(loadEarlierAssistantChat()){
+                                        val position=(assistantChat.size-oldSize+(if(assistantTotalCount>assistantChat.size)1 else 0)).coerceAtLeast(0)
+                                        scrollScope.launch{chatList.scrollToItem(position)}
+                                    }
+                                }){Text("载入更早的消息",fontSize=13.sp)}
+                            }
+                        }
                         itemsIndexed(entries){index,m->
                             if(m.user){
                                 BoxWithConstraints(Modifier.fillMaxWidth()){
@@ -1914,33 +2008,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(start=4.dp,end=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("历史记录 "+if(assistantReadHistory)"已授权" else "未授权",fontSize=11.sp,color=scheme.onSurfaceVariant,
+                Text("传译记录 "+if(assistantReadHistory)"已授权" else "未授权",fontSize=11.sp,color=scheme.onSurfaceVariant,
                     modifier=Modifier.clickable{assistantOptions=true})
                 Spacer(Modifier.weight(1f))
                 Text("AI 回复请核实",fontSize=11.sp,color=scheme.onSurfaceVariant)
             }
         }
-        if(assistantNewChat)AlertDialog(onDismissRequest={assistantNewChat=false},title={Text("开始新对话？")},
-            text={Text("当前私人聊天记录将被清空。已保存的记忆和传译记录不受影响。")},
-            confirmButton={TextButton(onClick={
-                assistantNewChat=false;cancelPrivateAssistant();assistantProposal=null;assistantPrivateStatus=""
-                runCatching{assistantStore.clearChat();assistantChat=emptyList();assistantPrivateDraft=""}.onFailure{assistantPrivateStatus="无法清空会话"}
-            }){Text("清空并开始")}},dismissButton={TextButton(onClick={assistantNewChat=false}){Text("取消")}})
         if(assistantOptions)AlertDialog(onDismissRequest={assistantOptions=false},title={Text("助手选项")},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text("私人会话不会进入传译记录或自动朗读。请求会将近期私聊发送给配置的 API，追问时可检索本机保留的最近 100 条私聊。相关记忆和获准读取的传译摘录也可能发送给 API。",fontSize=12.sp,color=scheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text("私人助手可搜索历史会话",modifier=Modifier.weight(1f),fontSize=13.sp)
-            Switch(assistantReadHistory,{assistantReadHistory=it;cancelPrivateAssistant()})
-        }
+                SettingsRow("共享记忆",value="${assistantMemories.size} 条",onClick={assistantOptions=false;assistantMemoryDialog=true})
+                SettingsDivider()
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("允许检索传译记录",modifier=Modifier.weight(1f),fontSize=14.sp)
+                    Switch(assistantReadHistory,{assistantReadHistory=it;cancelPrivateAssistant()})
+                }
+                Text("每个私人对话独立保存在本机。请求仅发送当前对话的有限上下文，按需检索更早消息；已确认的记忆在所有对话间共享。获准读取的传译摘录及相关记忆可能发送至已配置的 API。",fontSize=12.sp,lineHeight=18.sp,color=scheme.onSurfaceVariant)
+                SettingsDivider()
                 SettingsRow("API 与应用设置",onClick={assistantOptions=false;previousPage="assistant";navigate("settings")})
-                TextButton(onClick={assistantOptions=false;clearConfirm=true},enabled=!assistantPrivateBusy){Text("清空私人会话",color=scheme.error)}
             }
         },confirmButton={TextButton(onClick={assistantOptions=false}){Text("完成")}})
-        if(clearConfirm)AlertDialog(onDismissRequest={clearConfirm=false},title={Text("清空私人会话？")},text={Text("删除本机的私人聊天记录，已确认的记忆不受影响。")},confirmButton={TextButton(onClick={
-            clearConfirm=false;cancelPrivateAssistant();assistantProposal=null
-            runCatching{assistantStore.clearChat();assistantChat=emptyList()}.onFailure{assistantPrivateStatus="无法清空会话"}
-        }){Text("清空",color=scheme.error)}},dismissButton={TextButton(onClick={clearConfirm=false}){Text("取消")}})
         if(assistantMemoryDialog){
             var search by remember{mutableStateOf("")}
             AlertDialog(onDismissRequest={assistantMemoryDialog=false},title={Text("助手记忆")},text={
@@ -1977,6 +2063,102 @@ class MainActivity : ComponentActivity() {
                 cancelPrivateAssistant();assistantProposal=null
                 if(applyAssistantMemory(change.copy(title=title,body=body,kind=kind,source="用户手动编辑")))assistantEditMemory=null
             }){Text("确认")}},dismissButton={TextButton(onClick={assistantEditMemory=null}){Text("取消")}})
+        }
+    }
+
+    @Composable private fun AssistantHistoryDialog(){
+        val scheme=MaterialTheme.colorScheme
+        var query by remember{mutableStateOf("")}
+        var rename by remember{mutableStateOf<AssistantThread?>(null)}
+        var delete by remember{mutableStateOf<AssistantThread?>(null)}
+        var failure by remember{mutableStateOf("")}
+        val matches=remember(query,assistantThreads){assistantThreads.filter{query.isBlank()||it.title.contains(query.trim(),true)}}
+        Dialog(onDismissRequest={assistantHistoryDialog=false},properties=DialogProperties(usePlatformDefaultWidth=false)){
+            Surface(Modifier.fillMaxSize(),color=scheme.background){
+                Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=20.dp)){
+                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        IconButton(onClick={assistantHistoryDialog=false},modifier=Modifier.size(44.dp)){
+                            NavGlyph("back",scheme.onSurfaceVariant,Modifier.size(22.dp).semantics{contentDescription="返回"})
+                        }
+                        Text("历史对话",fontSize=23.sp,fontWeight=FontWeight.Medium,modifier=Modifier.weight(1f))
+                        IconButton(onClick={startAssistantThread()},modifier=Modifier.size(44.dp)){
+                            NavGlyph("new_chat",scheme.primary,Modifier.size(22.dp).semantics{contentDescription="新建对话"})
+                        }
+                    }
+                    Surface(shape=RoundedCornerShape(12.dp),color=scheme.surfaceVariant,modifier=Modifier.fillMaxWidth()){
+                        Row(Modifier.heightIn(min=44.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
+                            Canvas(Modifier.size(17.dp)){
+                                drawCircle(scheme.onSurfaceVariant,size.width*.30f,center=Offset(size.width*.40f,size.height*.40f),style=Stroke(1.6.dp.toPx()))
+                                drawLine(scheme.onSurfaceVariant,Offset(size.width*.63f,size.height*.63f),Offset(size.width*.90f,size.height*.90f),1.6.dp.toPx(),StrokeCap.Round)
+                            }
+                            Spacer(Modifier.width(9.dp))
+                            BasicTextField(query,{query=it.take(100)},modifier=Modifier.weight(1f),singleLine=true,
+                                textStyle=TextStyle(fontSize=15.sp,lineHeight=21.sp,color=scheme.onSurface),cursorBrush=SolidColor(scheme.primary),
+                                decorationBox={inner->Box{if(query.isEmpty())Text("搜索对话标题",fontSize=15.sp,color=scheme.onSurfaceVariant);inner()}})
+                            if(query.isNotBlank())IconButton(onClick={query=""},modifier=Modifier.size(34.dp)){NavGlyph("close",scheme.onSurfaceVariant,Modifier.size(18.dp))}
+                        }
+                    }
+                    if(failure.isNotBlank())Text(failure,fontSize=13.sp,color=scheme.error,modifier=Modifier.padding(top=8.dp))
+                    Spacer(Modifier.height(14.dp))
+                    if(matches.isEmpty()){
+                        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                            Text(if(assistantThreads.isEmpty())"还没有历史对话" else "没有匹配的对话",fontSize=14.sp,color=scheme.onSurfaceVariant)
+                        }
+                    }else{
+                        LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(bottom=12.dp)){
+                            itemsIndexed(matches,key={_,thread->thread.id}){_,thread->
+                                var menu by remember{mutableStateOf(false)}
+                                val selected=thread.id==assistantThreadId
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(if(selected)scheme.surfaceVariant else Color.Transparent),
+                                    verticalAlignment=Alignment.CenterVertically){
+                                    Column(Modifier.weight(1f).clickable{
+                                        if(switchAssistantThread(thread.id))assistantHistoryDialog=false else failure="无法打开对话"
+                                    }.padding(horizontal=12.dp,vertical=13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                                        Text(thread.title,fontSize=16.sp,lineHeight=22.sp,fontWeight=if(selected)FontWeight.Medium else FontWeight.Normal,
+                                            color=if(selected)scheme.primary else scheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                        Text(java.text.SimpleDateFormat("yyyy.MM.dd HH:mm",Locale.ROOT).format(java.util.Date(thread.updated)),
+                                            fontSize=11.sp,lineHeight=16.sp,color=scheme.onSurfaceVariant)
+                                    }
+                                    Box{
+                                        IconButton(onClick={menu=true},modifier=Modifier.size(42.dp)){
+                                            NavGlyph("more",scheme.onSurfaceVariant,Modifier.size(20.dp).semantics{contentDescription="对话选项"})
+                                        }
+                                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                                            DropdownMenuItem(text={Text("重命名")},onClick={menu=false;rename=thread})
+                                            DropdownMenuItem(text={Text("删除",color=scheme.error)},onClick={menu=false;delete=thread})
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color=scheme.outline.copy(alpha=.45f),thickness=.5.dp)
+                    Row(Modifier.fillMaxWidth().clickable{
+                        assistantHistoryDialog=false;assistantMemoryDialog=true
+                    }.heightIn(min=52.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        NavGlyph("terms",scheme.onSurfaceVariant,Modifier.size(22.dp))
+                        Text("共享记忆",fontSize=15.sp,modifier=Modifier.weight(1f))
+                        Text("${assistantMemories.size} 条",fontSize=12.sp,color=scheme.onSurfaceVariant)
+                        NavGlyph("back",scheme.onSurfaceVariant,Modifier.size(15.dp).rotate(180f))
+                    }
+                }
+            }
+        }
+        rename?.let{thread->
+            var name by remember(thread.id){mutableStateOf(thread.title)}
+            AlertDialog(onDismissRequest={rename=null},title={Text("重命名对话")},text={
+                OutlinedTextField(name,{name=it.take(48)},singleLine=true,label={Text("对话标题")})
+            },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={
+                if(renameAssistantThread(thread.id,name))rename=null else failure="无法重命名对话"
+            }){Text("保存")}},dismissButton={TextButton(onClick={rename=null}){Text("取消")}})
+        }
+        delete?.let{thread->
+            AlertDialog(onDismissRequest={delete=null},title={Text("删除对话？")},
+                text={Text("将删除「"+thread.title+"」的全部私人聊天记录。共享记忆和其他对话不会被删除。")},
+                confirmButton={TextButton(onClick={
+                    if(deleteAssistantThread(thread.id))delete=null else failure="无法删除对话"
+                }){Text("删除",color=scheme.error)}},dismissButton={TextButton(onClick={delete=null}){Text("取消")}})
         }
     }
 

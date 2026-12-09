@@ -26,15 +26,44 @@ private class HistoryQuery(query: String) {
     }
 }
 
-// Only search messages outside the normal prompt. Offset counts matching messages, newest first.
-internal fun olderChat(chat: List<AssistantMessage>, query: String, offset: Int): List<AssistantMessage> {
-    val q = HistoryQuery(query)
-    val older = chat.dropLast(RECENT_CHAT_SIZE)
-    val indices = older.indices.reversed().map { it to q.score(older[it].text) }
-        .filter { q.recent || it.second > 0 }.sortedByDescending { it.second }
-        .drop(offset.coerceAtLeast(0)).take(6).map { it.first }.sorted()
-    return indices.map { older[it].copy(text = q.clip(older[it].text, 1000)) }
+internal const val RECENT_CHAT_CHAR_BUDGET=12000
+internal fun assistantThreadTitle(text:String,fallback:String="新对话"):String =
+    text.replace(Regex("[\\s\\p{Z}]+")," ").trim().take(48).ifBlank{fallback}
+
+/** Keep the newest message, then fill a bounded contiguous context window.
+ * Character budgeting is conservative and does not assume a tokenizer. */
+internal fun recentAssistantChat(chat:List<AssistantMessage>):List<AssistantMessage>{
+    var remaining=RECENT_CHAT_CHAR_BUDGET
+    val result=mutableListOf<AssistantMessage>()
+    for(message in chat.asReversed().take(RECENT_CHAT_SIZE)){
+        val cost=message.text.length.coerceAtMost(4000)
+        if(cost>remaining&&result.isNotEmpty())break
+        result+=message;remaining-=cost
+    }
+    return result.asReversed()
 }
+
+// Input is newest first and already excludes the prompt window. Bound working memory.
+internal fun olderChatFromNewest(rows:Sequence<AssistantMessage>,query:String,offset:Int,check:()->Unit={}):List<AssistantMessage>{
+    val q=HistoryQuery(query)
+    val skip=offset.coerceIn(0,1000)
+    if(q.recent)return rows.drop(skip).take(6).map{check();it.copy(text=q.clip(it.text,1000))}.toList().reversed()
+    data class Ranked(val index:Int,val score:Int,val message:AssistantMessage)
+    val order=compareByDescending<Ranked>{it.score}.thenBy{it.index}
+    val best=java.util.PriorityQueue(order.reversed())
+    rows.forEachIndexed{index,message->
+        if(index%64==0)check()
+        val score=q.score(message.text)
+        if(score>0){
+            val hit=Ranked(index,score,message.copy(text=q.clip(message.text,1000)))
+            if(best.size<skip+6)best.add(hit)
+            else if(order.compare(hit,best.peek())<0){best.poll();best.add(hit)}
+        }
+    }
+    return best.sortedWith(order).drop(skip).take(6).sortedByDescending{it.index}.map{it.message}
+}
+internal fun olderChat(chat: List<AssistantMessage>, query: String, offset: Int): List<AssistantMessage> =
+    olderChatFromNewest(chat.dropLast(recentAssistantChat(chat).size).asReversed().asSequence(),query,offset)
 
 internal data class ConversationHit(val session: Session, val summary: String, val excerpt: String, val before: Int?)
 

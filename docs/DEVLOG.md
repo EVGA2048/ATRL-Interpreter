@@ -2,6 +2,8 @@
 
 ## 0.7.0 (assistant experiment)
 
+- Build 50: independent assistant conversations with history, title search, rename/delete, transactional legacy database migration, persistent last selection, paged message display, shared confirmed memory and bounded per-conversation context.
+
 - Build 49: hide grant balance, persist configurable CNY/USD low-balance thresholds, conditional toolbar wallet warning and foreground balance refresh every two minutes.
 
 - Build 48: center assistant composer text and send button, cloud/local-chip mode icons with distinct unavailable state, searchable flat date-grouped library and compact glossary rows.

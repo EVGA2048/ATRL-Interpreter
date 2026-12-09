@@ -82,4 +82,24 @@ class AssistantHistoryTest {
         assertEquals(chat.subList(76,82),olderChat(chat,"",6))
         assertEquals(1000,olderChat(listOf(AssistantMessage(true,"a".repeat(4000)))+chat.takeLast(12),"",0).single().text.length)
     }
+    @Test fun promptBudgetKeepsContiguousNewestMessages() {
+        val chat = (0..8).map { AssistantMessage(it%2==0,"$it:"+"字".repeat(3998)) }
+        val window = recentAssistantChat(chat)
+        assertEquals(chat.takeLast(3),window)
+        assertTrue(window.sumOf{it.text.length.coerceAtMost(4000)} <= RECENT_CHAT_CHAR_BUDGET)
+        assertEquals(chat[5].text.take(1000),olderChat(chat,"",0).last().text)
+    }
+    @Test fun historyScanCanFindVeryOldRowsAndRetainsNewestTie() {
+        val rows = (0..1500).map { AssistantMessage(it%2==0,"普通记录 $it") } +
+            AssistantMessage(true,"久远的宿舍桌子")
+        assertEquals("久远的宿舍桌子",olderChatFromNewest(rows.asSequence(),"宿舍桌子",0).single().text)
+        val tied = (0..20).map{AssistantMessage(true,"桌子 $it")}
+        assertEquals(tied.take(6).reversed(),olderChatFromNewest(tied.asSequence(),"桌子",0))
+        assertEquals(tied.drop(6).take(6).reversed(),olderChatFromNewest(tied.asSequence(),"桌子",6))
+    }
+    @Test fun threadTitlesStayCompact() {
+        assertEquals("你好 世界",assistantThreadTitle("  你好\n世界  "))
+        assertEquals("历史对话",assistantThreadTitle(" ","历史对话"))
+        assertEquals(48,assistantThreadTitle("字".repeat(100)).length)
+    }
 }
